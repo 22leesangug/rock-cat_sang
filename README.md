@@ -70,3 +70,75 @@ python -m pytest -q
 - [World Models (Ha & Schmidhuber, 2018)](https://arxiv.org/abs/1803.10122)
 - [Gymnasium Pendulum](https://gymnasium.farama.org/environments/classic_control/pendulum/)
 - [Stable-Baselines3 PPO](https://stable-baselines3.readthedocs.io/en/master/modules/ppo.html)
+
+
+## 전체 학습시간 검증 — 계측 실험 (권장)
+
+기본 smoke-test가 성공한 뒤 이 실험을 수행하세요.
+
+~~~powershell
+python benchmark_training.py --collect-steps 1000 --model-epochs 10 --ppo-steps 1024 --eval-episodes 3 --repeats 2 --out results/timing
+~~~
+
+이 실험은 다음 단계를 **각각 분리하여 측정**합니다.
+
+| 구간 | JSON 출력 항목 |
+| --- | --- |
+| 실제 환경에서 학습 데이터 수집 | runs[].phases.data_collection_s |
+| 월드모델 학습 및 미사용 데이터 평가 | runs[].phases.world_fit_and_validation_s |
+| PPO 환경 경험 수집(rollout) | runs[].ppo_real.rollout / runs[].ppo_model.rollout |
+| PPO 정책 신경망 계산(update) | runs[].ppo_real.policy_update / runs[].ppo_model.policy_update |
+| PPO 행동 결정(policy forward) | runs[].ppo_real.policy_forward / runs[].ppo_model.policy_forward |
+| Gymnasium 환경의 step/reset 호출 | runs[].ppo_real.env / runs[].ppo_model.env |
+| 양쪽 정책의 실제 환경 평가 | runs[].phases.real_environment_evaluation_s |
+| 단순 JSON 직렬화, 프로세스 통신 | transfer_microbenchmark |
+
+결과는 results/timing/timing_report.json에 기록됩니다.
+rollout 시간에는 환경 호출과 정책 추론 등이 **이미 포함**됩니다. 개별 측정 구간을 다시 모두 합하면 이중 계산됩니다.
+
+### 계산이 느린 환경을 가정하는 실험 (실측 아님)
+
+~~~powershell
+python benchmark_training.py --collect-steps 1000 --model-epochs 10 --ppo-steps 1024 --eval-episodes 3 --repeats 2 --synthetic-delay-ms 10 --out results/delay10
+~~~
+
+이 방식은 실제 환경에 10ms의 인위적인 지연을 넣습니다. **openMotor 성능을 측정한 값이 아닙니다.**
+추가 지연이 없을 때와 비교해 시뮬레이터가 느려지면 학습 전체 비용이 어떻게 달라질지 판단하기 위한 용도입니다.
+
+### 독립적으로 준비된 실제 시뮬레이터의 고정 입력 실행 시간
+
+이미 로컬에서 정상 실행되는 **고정된 검증용 입력**에 대해 프로그램 호출 시간이 얼마나 걸리는지 확인할 때
+다음 일반 목적의 벤치마커를 사용할 수 있습니다.
+
+~~~powershell
+# 명령형 프로그램의 반복 호출: 매번 새 프로세스로 시작하므로 초기화 비용 포함
+python benchmark_external.py command --repeats 10 --timeout 120 --out results/external_command.json -- python -c "print('hello')"
+
+# 미리 준비된 0-인자 Python 함수: 한 번 임포트한 뒤 호출을 반복 (아래는 안전한 예시)
+python benchmark_external.py callable --function time:time_ns --warmup 3 --repeats 100 --out results/external_callable.json
+~~~
+
+실제 연동이 가능한 **검증된 고정 시뮬레이터 호출**을 이미 보유하고 있다면, 위 프로그램의
+command 또는 callable에 연결할 수 있습니다. 이 저장소는 실제 추진기관 설계,
+형상 생성/변경, 추진 해석용 학습 에이전트를 구현하지 않습니다.
+
+차이점:
+- command: 외부 프로그램의 **프로세스 시작 + 계산 + 결과 반환**이 모두 포함
+- callable: Python **임포트 시간 별도**, 이미 임포트한 함수만 반복 호출
+- transport_benchmark.py: **더미 데이터**의 Python 함수·JSON·상주 서브프로세스 왕복시간만 측정
+
+세 결과를 조합하면 어디에 비용이 집중되는지 파악하는 데 도움이 되지만,
+서로 다른 코드 경로의 시간 차이를 곧바로 실제 시뮬레이터의 순수 통신 비용이라고 해석하면 안 됩니다.
+
+### GitHub에서 자동 검증
+
+[GitHub Actions](https://github.com/Gyashu5622/rock-cat/actions)에서 rock-cat-timing-reports 아티팩트를 확인할 수 있습니다.
+자동 테스트는 GitHub의 Linux CPU 환경에서 실행됩니다. **Windows PC의 실측치가 아니며**
+CPU 모델·라이브러리 버전·시뮬레이터 설정에 따라 실행 시간이 달라집니다.
+
+### 실험 결과의 의미와 한계
+
+- **기술적 성공:** PPO + Gymnasium + 월드모델 훈련이 오류 없이 끝나고 단계별 시간을 기록함.
+- **아직 미검증:** 실제 openMotor 호출 시간, 최종 물리 모델과 데이터 연결, 학습 수렴·일반화.
+- **월드모델이 낫다는 근거:** 데이터 수집과 예측 모델 구축 비용까지 합친 동일 실험 예산의 정확도/시간 비교가 필요.
+- **반복성:** 예비 시험은 2회, 본격 실험은 여러 seed와 훨씬 더 많은 PPO 스텝이 필요.
