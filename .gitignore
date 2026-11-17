@@ -4,3 +4,7 @@ __pycache__/
 *.pyc
 results/
 .DS_Store
+
+vendor/
+*.so
+*.pyd
