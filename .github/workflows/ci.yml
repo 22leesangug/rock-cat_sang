@@ -19,7 +19,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Syntax check
-        run: python -m compileall -q world_model_poc.py benchmark_training.py transport_benchmark.py benchmark_external.py tests
+        run: python -m compileall -q world_model_poc.py benchmark_training.py transport_benchmark.py benchmark_external.py estimate_capacity.py tests
       - name: Interface + timing tests
         run: python -m pytest -q
       - name: Minimal full training run
@@ -32,6 +32,8 @@ jobs:
         run: |
           python benchmark_external.py callable --function time:time_ns --repeats 50 --out results/callable.json
           python benchmark_external.py command --repeats 3 --out results/subprocess.json -- python -c "print('ok')"
+      - name: Capacity projections (illustrative only)
+        run: python estimate_capacity.py --report results/ci_timing/timing_report.json --sim-ms 1 10 100 --steps 10000 100000 --out results/capacity.json
       - name: Upload timing reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -43,4 +45,5 @@ jobs:
             results/ci_delay10/timing_report.json
             results/callable.json
             results/subprocess.json
+            results/capacity.json
           if-no-files-found: warn
