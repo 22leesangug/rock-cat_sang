@@ -30,7 +30,7 @@ def summarize(samples):
 
 
 def noop(payload):
-    return RESPONSE
+    return {"next_observation": payload["observation"], "reward": 0.0}
 
 
 def worker():
@@ -38,27 +38,29 @@ def worker():
         if not line.strip():
             continue
         try:
-            json.loads(line)
-            print(json.dumps(RESPONSE, separators=(",", ":")), flush=True)
+            request = json.loads(line)
+            print(json.dumps(noop(request), separators=(",", ":")), flush=True)
         except ValueError as exc:
             print(json.dumps({"error": str(exc)}), flush=True)
 
 
-def measure_transport(roundtrips: int = 100):
-    if roundtrips < 1:
-        raise ValueError("roundtrips must be positive")
+def measure_transport(roundtrips: int = 100, payload_floats: int = 3):
+    if roundtrips < 1 or payload_floats < 1:
+        raise ValueError("roundtrips and payload_floats must be positive")
+    request = {"observation": [i / float(payload_floats) for i in range(payload_floats)], "action": [0.1]}
+    response = noop(request)
     direct = []
     json_local = []
     ipc = []
-    data = json.dumps(REQUEST, separators=(",", ":"))
+    data = json.dumps(request, separators=(",", ":"))
     for _ in range(roundtrips):
         start = time.perf_counter()
-        noop(REQUEST)
+        noop(request)
         direct.append(time.perf_counter() - start)
 
         start = time.perf_counter()
         json.loads(data)
-        json.loads(json.dumps(RESPONSE, separators=(",", ":")))
+        json.loads(json.dumps(response, separators=(",", ":")))
         json_local.append(time.perf_counter() - start)
 
     # Explicitly measure the cost of starting a child process separately.
@@ -90,7 +92,10 @@ def measure_transport(roundtrips: int = 100):
             child.stderr.close()
 
     return {
-        "warning": "Tiny synthetic messages only; does not measure openMotor.",
+        "warning": "Synthetic messages only; does not measure openMotor.",
+        "payload_floats": payload_floats,
+        "request_bytes": len(data.encode("utf-8")),
+        "response_bytes": len(json.dumps(response).encode("utf-8")),
         "in_process_function": summarize(direct),
         "json_encode_decode": summarize(json_local),
         "persistent_subprocess_roundtrip": summarize(ipc),
@@ -103,11 +108,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--roundtrips", type=int, default=100)
+    parser.add_argument("--floats", type=int, default=3)
     args = parser.parse_args()
     if args.worker:
         worker()
     else:
-        print(json.dumps(measure_transport(args.roundtrips), indent=2))
+        print(json.dumps(measure_transport(args.roundtrips, args.floats), indent=2))
 
 
 if __name__ == "__main__":
