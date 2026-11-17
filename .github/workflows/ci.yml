@@ -55,3 +55,45 @@ jobs:
             results/transport_256.json
             results/transport_1024.json
           if-no-files-found: warn
+
+  openmotor-fixed-timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout rock-cat
+        uses: actions/checkout@v4
+      - name: Checkout pinned openMotor source
+        uses: actions/checkout@v4
+        with:
+          repository: reilleya/openMotor
+          ref: dcc7fd62045d55036451b833f60e16a786f4685d
+          path: vendor/openMotor
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install headless openMotor dependencies
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install "numpy==1.24.3" "Cython==3.0.11" "scipy==1.10.1" "scikit-image==0.21.0" "scikit-fmm==2023.4.2" "PyYAML==6.0.2"
+      - name: Build upstream Cython module
+        working-directory: vendor/openMotor
+        run: python setup.py build_ext --inplace
+      - name: Actual openMotor in-process vs IPC benchmark
+        run: |
+          python benchmark_openmotor_fixed.py --source-root vendor/openMotor --fixture vendor/openMotor/test/data/regression/simple/motor.ric --warmup 1 --repeats 5 --mode both --output results/openmotor_fixed.json
+      - name: Install CPU-only RL instrumentation dependencies
+        run: |
+          python -m pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "gymnasium==1.0.0" "stable-baselines3==2.4.1"
+      - name: PPO rollout with actual unchanged openMotor simulation
+        run: |
+          python probe_openmotor_ppo.py --source-root vendor/openMotor --fixture vendor/openMotor/test/data/regression/simple/motor.ric --steps 128 --output results/openmotor_ppo_probe.json
+      - name: Upload real openMotor timing reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rock-cat-openmotor-real-timing
+          path: |
+            results/openmotor_fixed.json
+            results/openmotor_ppo_probe.json
+          if-no-files-found: warn
