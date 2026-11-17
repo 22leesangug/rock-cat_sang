@@ -19,8 +19,28 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Syntax check
-        run: python -m compileall -q world_model_poc.py tests
-      - name: Interface tests
+        run: python -m compileall -q world_model_poc.py benchmark_training.py transport_benchmark.py benchmark_external.py tests
+      - name: Interface + timing tests
         run: python -m pytest -q
-      - name: Minimal full training run (Pendulum only)
+      - name: Minimal full training run
         run: python world_model_poc.py --collect-steps 100 --model-epochs 1 --ppo-steps 128 --eval-episodes 1 --out results/ci
+      - name: End-to-end timing (no added delay)
+        run: python benchmark_training.py --collect-steps 200 --model-epochs 2 --ppo-steps 256 --eval-episodes 2 --repeats 2 --ipc-roundtrips 50 --out results/ci_timing
+      - name: End-to-end timing (10 ms synthetic simulator delay)
+        run: python benchmark_training.py --collect-steps 100 --model-epochs 1 --ppo-steps 128 --eval-episodes 1 --repeats 1 --ipc-roundtrips 20 --synthetic-delay-ms 10 --out results/ci_delay10
+      - name: Fixed callable / subprocess benchmark sanity check
+        run: |
+          python benchmark_external.py callable --function time:time_ns --repeats 50 --out results/callable.json
+          python benchmark_external.py command --repeats 3 --out results/subprocess.json -- python -c "print('ok')"
+      - name: Upload timing reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rock-cat-timing-reports
+          path: |
+            results/ci/benchmark.json
+            results/ci_timing/timing_report.json
+            results/ci_delay10/timing_report.json
+            results/callable.json
+            results/subprocess.json
+          if-no-files-found: warn
