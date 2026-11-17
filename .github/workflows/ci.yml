@@ -32,6 +32,11 @@ jobs:
         run: |
           python benchmark_external.py callable --function time:time_ns --repeats 50 --out results/callable.json
           python benchmark_external.py command --repeats 3 --out results/subprocess.json -- python -c "print('ok')"
+      - name: Bidirectional IPC with larger observation vectors
+        run: |
+          python transport_benchmark.py --roundtrips 100 --floats 3 --out results/transport_3.json
+          python transport_benchmark.py --roundtrips 100 --floats 256 --out results/transport_256.json
+          python transport_benchmark.py --roundtrips 100 --floats 1024 --out results/transport_1024.json
       - name: Capacity projections (illustrative only)
         run: python estimate_capacity.py --report results/ci_timing/timing_report.json --sim-ms 1 10 100 --steps 10000 100000 --out results/capacity.json
       - name: Upload timing reports
@@ -46,4 +51,7 @@ jobs:
             results/callable.json
             results/subprocess.json
             results/capacity.json
+            results/transport_3.json
+            results/transport_256.json
+            results/transport_1024.json
           if-no-files-found: warn
