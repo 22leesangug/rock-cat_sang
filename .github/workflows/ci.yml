@@ -21,4 +21,6 @@ jobs:
       - name: Syntax check
         run: python -m compileall -q world_model_poc.py tests
       - name: Interface tests
-        run: pytest -q
+        run: python -m pytest -q
+      - name: Minimal full training run (Pendulum only)
+        run: python world_model_poc.py --collect-steps 100 --model-epochs 1 --ppo-steps 128 --eval-episodes 1 --out results/ci
