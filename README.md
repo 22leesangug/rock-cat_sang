@@ -54,7 +54,7 @@ python world_model_poc.py --collect-steps 2000 --ppo-steps 1024 --synthetic-dela
 ## 기본 테스트
 
 ```powershell
-pytest -q
+python -m pytest -q
 ```
 
 ## 다음에 확인할 것
