@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -109,11 +110,16 @@ def main():
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--roundtrips", type=int, default=100)
     parser.add_argument("--floats", type=int, default=3)
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     if args.worker:
         worker()
     else:
-        print(json.dumps(measure_transport(args.roundtrips, args.floats), indent=2))
+        output = json.dumps(measure_transport(args.roundtrips, args.floats), indent=2)
+        print(output)
+        if args.out:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(output + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
