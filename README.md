@@ -37,6 +37,7 @@ Python 3.10 권장. 아래 명령은 rock-cat 프로젝트 루트에서 실행�
 
 ~~~powershell
 git switch world-model-poc
+New-Item -Path vendor -ItemType Directory -Force | Out-Null
 git clone https://github.com/reilleya/openMotor.git vendor/openMotor
 git -C vendor/openMotor checkout dcc7fd62045d55036451b833f60e16a786f4685d
 
