@@ -88,3 +88,11 @@ def test_fixed_external_callable_and_command():
     p = bench_command([sys.executable, "-c", "print('ok')"], repeats=2, timeout=10)
     assert p["timeouts_or_failures"] == 0
     assert p["timings"]["count"] == 2
+
+
+def test_transport_variable_observation_size():
+    from transport_benchmark import measure_transport
+    r = measure_transport(2, payload_floats=256)
+    assert r['payload_floats'] == 256
+    assert r['response_bytes'] > 500
+    assert r['persistent_subprocess_roundtrip']['count'] == 2
