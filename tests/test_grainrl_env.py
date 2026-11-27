@@ -1,0 +1,95 @@
+import numpy as np
+import pytest
+
+from grainrl.baselines import evolution_search, random_edit, random_search
+from grainrl.evaluation import Evaluator, FakeSim
+from grainrl.grain_rules import BatesSpace
+from grainrl.targets import TargetSampler, random_target, save_library, splice_targets
+from grainrl.curves import normalize
+
+SPACE = BatesSpace(n_grains=3)
+
+
+@pytest.fixture(scope="module")
+def library(tmp_path_factory):
+    path = tmp_path_factory.mktemp("lib") / "lib.npz"
+    sim, rng, curves, params = FakeSim(SPACE), np.random.default_rng(0), [], []
+    for _ in range(140):
+        p = SPACE.sample(rng)
+        r = sim.run(p)
+        if r.valid:
+            curves.append(normalize(r.t, r.f))
+            params.append(p)
+    save_library(path, curves, np.array(params), {"sim": "fake"})
+    return path
+
+
+def test_rules_and_actions():
+    assert SPACE.n_params == 6
+    assert SPACE.violations(SPACE.center()) == []
+    assert SPACE.violations(np.full(6, 1.5))
+    assert SPACE.violations(np.full(5, 0.5))
+    grains = SPACE.decode(SPACE.center())
+    assert len(grains) == 3 and all(g["type"] == "BATES" for g in grains)
+    assert grains[0]["properties"]["coreDiameter"] < grains[0]["properties"]["diameter"]
+    steps = (0.1, 0.025)
+    assert SPACE.n_actions(steps) == 1 + 2 * 6 * 2
+    assert np.array_equal(SPACE.apply_action(SPACE.center(), 0, steps), SPACE.center())
+    q = SPACE.apply_action(SPACE.center(), 1, steps)       # var 0, up, coarse step
+    assert q[0] == pytest.approx(0.6) and np.all(q[1:] == 0.5)
+    top = SPACE.apply_action(np.ones(6), 1, steps)          # clipped, never leaves [0, 1]
+    assert top.max() <= 1.0
+
+
+def test_l3_generator_properties():
+    rng = np.random.default_rng(3)
+    for _ in range(200):
+        t = random_target(rng)
+        assert t.x[0] == 0 and t.x[-1] == 1 and np.all(np.diff(t.x) > 0)
+        assert t.y.max() == pytest.approx(1.0) and t.y.min() >= 0
+        if "kinds" in t.meta:
+            assert 3 <= t.meta["segments"] <= 6
+
+
+def test_splits_do_not_overlap_and_are_deterministic(library):
+    s = TargetSampler(library, n_val=10, n_test=20)
+    tr, va, te = map(set, (s.idx["train"], s.idx["val"], s.idx["test"]))
+    assert not (tr & va) and not (tr & te) and not (va & te)
+    a = s.fixed_set("test", "L2", 4)
+    b = TargetSampler(library, n_val=10, n_test=20).fixed_set("test", "L2", 4)
+    assert all(np.array_equal(x.y, y.y) for x, y in zip(a, b))
+    l1 = s.fixed_set("test", "L1", 2)[0]
+    sp = splice_targets(l1, l1, np.random.default_rng(0), "x")
+    assert sp.x[0] == 0 and sp.x[-1] == 1 and sp.y.max() == pytest.approx(1.0)
+
+
+def test_environment_contract_and_reward(library):
+    pytest.importorskip("gymnasium")
+    from gymnasium.utils.env_checker import check_env
+    from grainrl.env import EnvConfig, GrainEditEnv
+    sampler = TargetSampler(library, n_val=10, n_test=20)
+    env = GrainEditEnv(Evaluator(FakeSim(SPACE)), SPACE, sampler, EnvConfig(max_edits=12))
+    check_env(env, skip_render_check=True)
+    env.reset(seed=0)
+    total, done, info = 0.0, False, {}
+    rng = np.random.default_rng(0)
+    while not done:
+        obs, r, te, tr, info = env.step(int(rng.integers(env.action_space.n)))
+        assert r >= 0 and np.all(np.isfinite(obs)) and env.observation_space.contains(obs)
+        total += r
+        done = te or tr
+    s = info["episode_summary"]
+    assert s["steps"] <= 12 and len(s["trace_best_max_error"]) == s["steps"] + 1
+    assert all(b <= a + 1e-12 for a, b in zip(s["trace_best_max_error"], s["trace_best_max_error"][1:]))
+    assert total <= 1.0 + 1e-9                    # at most "all of the initial error removed" (no bonus)
+    assert s["final_max_error"] <= s["initial_max_error"] + 1e-12
+
+
+def test_exact_design_passes_and_baselines_run(library):
+    ev = Evaluator(FakeSim(SPACE))
+    s = TargetSampler(library, n_val=10, n_test=20)
+    t = s.fixed_set("test", "L1", 1)[0]
+    assert ev.evaluate(t, t.params).passed
+    for fn in (random_search, evolution_search, random_edit):
+        out = fn(ev, SPACE, t, 25, np.random.default_rng(1))
+        assert 0 <= out["final_max_error"] <= 1 and len(out["trace_best_max_error"]) <= 25
