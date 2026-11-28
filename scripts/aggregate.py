@@ -18,7 +18,9 @@ import numpy as np
 COLUMNS = [("pass_rate_official", "pass rate (official)", "{:.3f}"),
            ("mean_official_max_error", "max error (official)", "{:.3f}"),
            ("mean_official_mae", "MAE (official)", "{:.3f}"),
-           ("mean_final_max_error", "max error (configured)", "{:.3f}")]
+           ("mean_final_max_error", "max error (configured)", "{:.3f}"),
+           ("mean_reduction_max_error", "error reduction vs start", "{:.3f}"),
+           ("mean_gap_closed", "gap to reference closed", "{:.3f}")]
 
 
 def main(argv=None) -> int:

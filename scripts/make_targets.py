@@ -17,7 +17,6 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from grainrl.curves import normalize  # noqa: E402
 from grainrl.factory import build_evaluator  # noqa: E402
-from grainrl.grain_rules import RULES_VERSION  # noqa: E402
 from grainrl.targets import save_library  # noqa: E402
 
 _EV = None
@@ -44,11 +43,14 @@ def main():
     ap.add_argument("--n", type=int, default=3000)
     ap.add_argument("--workers", type=int, default=max(1, (mp.cpu_count() or 2) // 2))
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--n-grains", type=int, default=4)
+    ap.add_argument("--family", choices=["bates", "finocyl"], default="bates")
+    ap.add_argument("--n-grains", type=int, default=None, help="default: 4 (bates) / 2 (finocyl)")
+    ap.add_argument("--map-dim", type=int, default=None, help="override openMotor mapDim (FMM grains only)")
     ap.add_argument("--sim", choices=["openmotor", "fake"], default="openmotor")
     ap.add_argument("--out", default="results/targets_l1.npz")
     a = ap.parse_args()
-    cfg = {"source_root": a.source_root, "fixture": a.fixture, "n_grains": a.n_grains, "sim": a.sim}
+    cfg = {"source_root": a.source_root, "fixture": a.fixture, "family": a.family, "n_grains": a.n_grains,
+           "sim": a.sim, "map_dim": a.map_dim}
     _, space = build_evaluator(cfg)
     rng = np.random.default_rng(a.seed)
     designs = rng.random((a.n, space.n_params))
@@ -60,7 +62,8 @@ def main():
         sys.exit(f"only {len(ok)} valid designs out of {a.n}; check the setup")
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     save_library(a.out, [curves[i] for i in ok], designs[ok], {"n_requested": a.n, "n_valid": len(ok), "seed": a.seed,
-                               "space": space.describe(), "rules_version": RULES_VERSION, "sim": a.sim})
+                               "space": space.describe(), "rules_version": space.rules_version, "sim": a.sim,
+                               "map_dim": a.map_dim})
     print(f"{len(ok)}/{a.n} valid designs -> {a.out} ({time.time() - t0:.0f}s)")
 
 

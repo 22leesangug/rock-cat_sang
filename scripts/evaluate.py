@@ -43,6 +43,24 @@ def _job(args):
     return out
 
 
+def add_reference_gap(rows: list[dict]) -> None:
+    """Attach the reachability reference to every non-reference row of the same target.
+
+    gap_closed = (initial - final) / (initial - reference): 0 = no better than the start,
+    1 = as good as the large-budget reference search, > 1 = better than it. Only defined where
+    the reference improved on the start by more than 1e-6.
+    """
+    ref = {r["target_id"]: r["final_max_error"] for r in rows if r["method"] == "reference"}
+    for r in rows:
+        r["initial_max_error_configured"] = r["trace_best_max_error"][0]
+        r["reduction_max_error"] = (1.0 - r["final_max_error"] / r["initial_max_error_configured"]
+                                    if r["initial_max_error_configured"] > 0 else 0.0)
+        if r["method"] != "reference" and r["target_id"] in ref:
+            span = r["initial_max_error_configured"] - ref[r["target_id"]]
+            r["ref_max_error"] = ref[r["target_id"]]
+            r["gap_closed"] = (r["initial_max_error_configured"] - r["final_max_error"]) / span if span > 1e-6 else None
+
+
 def summarize(rows: list[dict]) -> dict:
     def m(key, f=np.mean):
         v = [r[key] for r in rows if r.get(key) is not None]
@@ -56,6 +74,10 @@ def summarize(rows: list[dict]) -> dict:
         "mean_final_mae": m("final_mae"), "mean_official_max_error": m("official_max_error"),
         "mean_official_mae": m("official_mae"),
         "mean_invalid_candidates": m("n_invalid"),
+        "mean_initial_max_error": m("initial_max_error_configured"),
+        "mean_reduction_max_error": m("reduction_max_error"),
+        "mean_gap_closed": m("gap_closed"),
+        "n_gap_defined": sum(r.get("gap_closed") is not None for r in rows),
     }
 
 
@@ -103,6 +125,7 @@ def main():
         with mp.Pool(a.workers, initializer=_init, initargs=(cfg,)) as pool:
             rows += pool.map(_job, jobs, chunksize=2)
 
+    add_reference_gap(rows)
     summary = {"run_dir": str(run), "checkpoint": a.which, "budget_evaluations": budget,
                "blur": cfg["blur"], "tolerances": {"max_error": 0.05, "mae": 0.02}, "levels": {}}
     for lv in LEVELS:
@@ -128,7 +151,8 @@ def main():
 
     plot(rows, summary, targets, env, out_dir, name, a.n_examples)
     print(json.dumps({lv: {m: {k: round(v, 4) if isinstance(v, float) else v for k, v in d.items()
-                               if k in ("pass_rate_official", "mean_final_max_error", "mean_final_mae")}
+                               if k in ("pass_rate_official", "mean_final_max_error", "mean_final_mae",
+                                        "mean_reduction_max_error", "mean_gap_closed")}
                            for m, d in ms.items()} for lv, ms in summary["levels"].items()}, indent=1))
     print("saved to", out_dir)
 

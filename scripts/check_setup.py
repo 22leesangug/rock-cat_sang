@@ -1,10 +1,11 @@
 """One-command readiness check for the grain RL pipeline (about 2-4 minutes).
 
-    python scripts/check_setup.py --source-root vendor/openMotor
+    python scripts/check_setup.py --source-root vendor/openMotor [--family finocyl]
 
 Stages (each prints PASS / FAIL / WARN, the run stops at the first FAIL):
   1 packages        versions of numpy, scipy, torch, gymnasium, stable-baselines3, matplotlib
-  2 openMotor       one real simulation of the centre design: time, burn time, alerts
+  2 openMotor       one real simulation of the centre design (time, burn time, alerts), then 20 random
+                    designs: how many are valid, mean time, and a rough training-time estimate
   3 targets         builds a small throw-away L1 library with the real simulator
   4 env contract    gymnasium's check_env on the real environment + one full episode
   5 mini training   PPO with 2 worker processes for ~512 steps (exercises SubprocVecEnv)
@@ -64,12 +65,13 @@ def stage_packages() -> bool:
     return True
 
 
-def stage_openmotor(source_root: Path, fixture: Path):
-    from grainrl.grain_rules import BatesSpace
+def stage_openmotor(a):
+    import numpy as np
+    from grainrl.grain_rules import make_space
     from grainrl.om_sim import OpenMotorSim
-    space = BatesSpace()
+    space = make_space(a.family, a.n_grains)
     try:
-        sim = OpenMotorSim(source_root, fixture, space)
+        sim = OpenMotorSim(Path(a.source_root), Path(a.fixture), space, map_dim=a.map_dim)
     except Exception as exc:                                        # noqa: BLE001
         fail("openMotor import", f"{type(exc).__name__}: {exc}. Build it first (README: setup.py build_ext --inplace).")
         return None
@@ -81,15 +83,37 @@ def stage_openmotor(source_root: Path, fixture: Path):
     if not r.valid:
         fail("openMotor run", r.reason)
         return None
-    report("PASS", "openMotor", f"{1000 * sum(times) / len(times):.0f} ms per simulation, burn {r.t[-1]:.2f} s, "
-                                f"{len(r.t)} samples, {r.n_alerts} simulator alerts")
+    report("PASS", "openMotor", f"{a.family}: {1000 * sum(times) / len(times):.0f} ms per simulation (centre design), "
+                                f"burn {r.t[-1]:.2f} s, {len(r.t)} samples, {r.n_alerts} simulator alerts")
+    rng = np.random.default_rng(0)
+    runs = [sim.run(space.sample(rng)) for _ in range(20)]
+    n_ok = sum(x.valid for x in runs)
+    reasons = sorted({x.reason for x in runs if not x.valid})
+    mean_s = sum(x.seconds for x in runs) / len(runs)
+    detail = f"{n_ok}/20 random designs valid, mean {1000 * mean_s:.0f} ms" + (f"; reasons: {reasons}" if reasons else "")
+    if n_ok < 16:
+        report("WARN", "design validity", detail + " - too many invalid designs; send this line back")
+    else:
+        report("PASS", "design validity", detail)
+    est_h = 300_000 * mean_s / max(1, 14) / 3600
+    report("INFO", "time estimate", f"300k PPO steps on 14 workers would take roughly {est_h:.1f} h of simulation "
+                                    f"(ignores cache hits and PPO updates; validation adds more)")
     return sim
+
+
+def family_args(a) -> list[str]:
+    out = ["--family", a.family]
+    if a.n_grains:
+        out += ["--n-grains", str(a.n_grains)]
+    if a.map_dim:
+        out += ["--map-dim", str(a.map_dim)]
+    return out
 
 
 def stage_targets(a, tmp: Path) -> Path:
     lib = tmp / "targets_check.npz"
     cmd = [sys.executable, str(ROOT / "scripts" / "make_targets.py"), "--source-root", a.source_root,
-           "--fixture", a.fixture, "--n", "150", "--workers", "2", "--out", str(lib)]
+           "--fixture", a.fixture, "--n", "150", "--workers", "2", "--out", str(lib), *family_args(a)]
     p = subprocess.run(cmd, capture_output=True, text=True)
     if p.returncode != 0 or not lib.exists():
         fail("targets", (p.stderr or p.stdout)[-600:])
@@ -102,8 +126,8 @@ def stage_env(a, lib: Path) -> bool:
     import numpy as np
     from gymnasium.utils.env_checker import check_env
     from grainrl.factory import make_env
-    cfg = {"source_root": a.source_root, "fixture": a.fixture, "library": str(lib), "n_grains": 4,
-           "seed": 0, "env": {"max_edits": 10}}
+    cfg = {"source_root": a.source_root, "fixture": a.fixture, "library": str(lib), "family": a.family,
+           "n_grains": a.n_grains, "map_dim": a.map_dim, "seed": 0, "env": {"max_edits": 10}}
     try:
         env = make_env(cfg, rank=0, split="train")
         check_env(env, skip_render_check=True)
@@ -130,7 +154,8 @@ def stage_training(a, lib: Path, tmp: Path):
     t0 = time.time()
     p = run_script("train_ppo.py", ["--source-root", a.source_root, "--fixture", a.fixture, "--library", str(lib),
                                     "--n-envs", "2", "--total-steps", "512", "--eval-every", "256",
-                                    "--n-val", "2", "--max-edits", "10", "--out-dir", str(tmp)])
+                                    "--n-val", "2", "--max-edits", "10", "--out-dir", str(tmp),
+                                    *family_args(a)])
     runs = sorted(tmp.glob("ppo-*"))
     if p.returncode != 0 or not runs or not (runs[-1] / "best.zip").exists():
         fail("mini training", (p.stderr or p.stdout)[-900:])
@@ -158,6 +183,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source-root", default="vendor/openMotor")
     ap.add_argument("--fixture", default=None, help="default: <source-root>/test/data/regression/simple/motor.ric")
+    ap.add_argument("--family", choices=["bates", "finocyl"], default="bates")
+    ap.add_argument("--n-grains", type=int, default=None)
+    ap.add_argument("--map-dim", type=int, default=None, help="override openMotor mapDim (FMM grains only)")
     a = ap.parse_args()
     a.fixture = a.fixture or str(Path(a.source_root) / "test/data/regression/simple/motor.ric")
     if not Path(a.fixture).is_file():
@@ -166,7 +194,7 @@ def main() -> int:
 
     if not stage_packages():
         return 1
-    if stage_openmotor(Path(a.source_root), Path(a.fixture)) is None:
+    if stage_openmotor(a) is None:
         return 1
     with tempfile.TemporaryDirectory(prefix="grain-check-") as td:
         tmp = Path(td)

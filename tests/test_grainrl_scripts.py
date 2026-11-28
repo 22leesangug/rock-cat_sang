@@ -47,3 +47,24 @@ def test_plot_training_and_aggregate(tmp_path):
 def test_aggregate_reports_missing_summary(tmp_path):
     p = run("aggregate.py", tmp_path / "nope")
     assert p.returncode != 0 and "evaluate.py" in (p.stderr + p.stdout)
+
+
+def test_reference_gap_and_reduction():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("evaluate_script", ROOT / "scripts" / "evaluate.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    def row(method, final, trace0=0.8, tid="t1"):
+        return {"method": method, "target_id": tid, "level": "L3", "final_max_error": final,
+                "final_mae": 0.1, "official_max_error": final, "official_mae": 0.1, "final_passed": False,
+                "official_passed": False, "n_invalid": 0, "trace_best_max_error": [trace0, final]}
+    rows = [row("ppo", 0.4), row("random_search", 0.6), row("reference", 0.2),
+            row("ppo", 0.8, tid="t2"), row("reference", 0.8, tid="t2")]      # t2: nothing to gain
+    mod.add_reference_gap(rows)
+    assert rows[0]["reduction_max_error"] == 0.5 and abs(rows[0]["gap_closed"] - 0.4 / 0.6) < 1e-12
+    assert abs(rows[1]["gap_closed"] - 0.2 / 0.6) < 1e-12
+    assert "gap_closed" not in rows[2]                                           # the reference itself
+    assert rows[3]["gap_closed"] is None                                         # undefined, not a fake 0
+    s = mod.summarize([rows[0], rows[3]])
+    assert s["mean_reduction_max_error"] == 0.25 and s["n_gap_defined"] == 1

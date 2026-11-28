@@ -40,7 +40,8 @@
 ### 2단계: 본 실행
 
 ```powershell
-.\train-grain.cmd 0      # 시드 0. 이어서 1, 2 ... 로 시드 반복
+.\train-grain.cmd 0            # BATES, 시드 0. 이어서 1, 2 ... 로 시드 반복
+.\train-grain.cmd 0 finocyl    # 슬릿형(2단계). 먼저 .\check-grain.cmd --family finocyl 로 속도부터 확인
 ```
 
 설정(워커 수 14, 300k 스텝, 블러 0.02, 라이브러리 3000개)은 파일 상단에서 바꾼다. 하는 일: L1 목표 라이브러리 생성(최초 1회) → PPO 학습 → 미학습 시험 목표
@@ -59,8 +60,8 @@
 ### 개별 명령 (필요할 때만)
 
 ```powershell
-python scripts/make_targets.py --source-root vendor/openMotor --fixture vendor/openMotor/test/data/regression/simple/motor.ric --n 3000 --workers 14 --out results/targets_l1.npz
-python scripts/train_ppo.py --source-root vendor/openMotor --fixture vendor/openMotor/test/data/regression/simple/motor.ric --library results/targets_l1.npz --n-envs 14 --total-steps 300000 --blur 0.02
+python scripts/make_targets.py --source-root vendor/openMotor --fixture vendor/openMotor/test/data/regression/simple/motor.ric --n 3000 --workers 14 --family bates --out results/targets_bates.npz
+python scripts/train_ppo.py --source-root vendor/openMotor --fixture vendor/openMotor/test/data/regression/simple/motor.ric --library results/targets_bates.npz --family bates --n-envs 14 --total-steps 300000 --blur 0.02
 python scripts/evaluate.py --run-dir results/ppo-<...> --which best --n-test 64 --workers 14 --reference-budget 600
 python scripts/plot_training.py --run-dir results/ppo-<...>
 # 테스트 (모의 시뮬레이터 + 실제 openMotor)
@@ -70,9 +71,23 @@ $env:OPENMOTOR_ROOT = "vendor/openMotor"; pytest tests/test_grainrl_*.py -q
 
 `--blur 0`은 공식 기준 그대로다. 평가는 설정과 무관하게 공식 기준(블러 없음) 결과를 항상 함께 기록한다. 연구실 서버에서 시드를 동시에 돌릴 때는 워커 수를 코어 수에 맞춰 나눠 쓴다.
 
+## 2단계: 슬릿형(finocyl) — 선택 옵션, 실제 시뮬레이터에서는 아직 한 번도 실행하지 못함
+
+BATES 스택은 그레인이 차례로 소진될 때 계단 모양 곡선만 만든다. 슬릿형은 핀 때문에 연소면이 연속적으로 변하므로 더 다양한 곡선(진행형·퇴행형·완만한 곡선)을 만들 것으로 기대되고, 그러면 "평범하지 않은 곡선" 목표에 더 가까워진다. 이 기대는 아직 실제 시뮬레이터로 확인하지 못했다.
+`--family finocyl`(`train-grain.cmd 0 finocyl`, `check-grain.cmd --family finocyl`)로 선택한다.
+
+- 설계 변수(기본 그레인 2개, 변수 9개): 그레인마다 코어 지름, 핀 길이, 핀 폭, 길이 + 공통 핀 개수(3~8). 핀 길이는 "남은 반경 여유"의 비율, 핀 폭은 "핀 간격"의 비율로 정해
+  어떤 변수 조합도 핀이 겹치지 않고 벽 두께가 바깥지름의 5% 이상이 되도록 구조적으로 보장한다. 핀 개수는 반올림되는 이산 변수라 작은 편집 스텝이 핀 개수를 바꾸지 않을 수 있다.
+- **검증한 것**: 무작위 설계 400여 개와 극단 설계가 모두 openMotor 자체의 `getGeometryErrors()`(오류·경고 모두)를 통과한다(`tests/test_grainrl_openmotor.py`). 속성 이름은 upstream의 실제 fixture(`n2950` 등)와 같다.
+- **검증하지 못한 것**: 슬릿형은 FMM 방식이라 `scikit-fmm`과 C 확장이 필요한데 작성 환경에는 없어 **실제 시뮬레이션을 돌려 보지 못했다.** 유효 비율, 곡선 다양성, 계산 시간, 시뮬레이터 알림 내용은 모두 미지수다.
+  고정 사례 `c`(FMM)가 0.57초였던 점으로 보면 BATES(약 0.05초)보다 훨씬 느릴 가능성이 크다. 그 경우 학습 30만 스텝은 수 시간이 걸린다.
+- 먼저 `.\check-grain.cmd --family finocyl`을 실행하면 무작위 설계 20개의 유효 개수, 평균 시간, 학습 시간 대략 추정이 나온다. 이 출력을 보내 주면 규칙·스텝 수를 맞춘다.
+- 속도가 문제면 `--map-dim 400`처럼 FMM 격자 해상도를 낮출 수 있다(빠르지만 거칠다. 학습·평가·목표 라이브러리에 같은 값을 써야 한다). 같은 이유로 월드 모델(대리 모델)이 의미를 가지는 구간이다.
+- 라이브러리와 설계 공간이 다르면(예: BATES 라이브러리로 슬릿형 학습) 환경 생성 시 오류로 막는다.
+
 ## 설계 요약
 
-- 설계 벡터 p∈[0,1]^8: 그레인 4개의 코어 지름(바깥지름의 25~80%)과 길이(기준의 50~150%). 바깥지름·노즐·추진제·해석 설정은 공식 `simple` 고정 사례 값으로 고정.
+- 설계 벡터 p∈[0,1]^8 (BATES): 그레인 4개의 코어 지름(바깥지름의 25~80%)과 길이(기준의 50~150%). 바깥지름·노즐·추진제·해석 설정은 공식 `simple` 고정 사례 값으로 고정.
 - 에피소드: 중심 설계(p=0.5)에서 시작, 최대 40회 편집(변수 하나를 ±0.1 또는 ±0.025). 목표 달성 시 조기 종료.
 - 관측: 목표 곡선 64점 + 현재 곡선 64점 + 설계 변수 + 최저 최대오차/MAE, 현재 오차, 남은 횟수, 직전 무효 여부.
 - 보상: 최대오차·MAE 각각 "종전 최저 기록 대비 줄어든 양 ÷ 초기값"의 평균. 기록 회복·악화에는 보상/감점 없음. 무효 설계는 거부(상태 유지, 보상 0)하고 횟수를 기록.
@@ -105,5 +120,5 @@ $env:OPENMOTOR_ROOT = "vendor/openMotor"; pytest tests/test_grainrl_*.py -q
 - **실제 PPO 학습은 한 번도 실행하지 못했다.** 작성 환경에 torch·stable-baselines3·gymnasium이 없다. 우리 스크립트의 로직(로그 기록, 체크포인트 저장, 모델 불러오기 평가, 그래프)은 SB3 인터페이스를 흉내 낸 임시 스텁으로 끝까지 돌려 확인했지만, **실제 SB3·gymnasium과의 호환은 `check-grain.cmd`가 로컬에서 처음 확인한다.** 하이퍼파라미터(`n_steps`, `ent_coef`, 신경망 크기, 보상 규모)는 조정되지 않은 초기값이다.
 - 정책이 무작위·진화 탐색을 이기는지는 미지수다. 이기지 못해도 정직한 결과로 보고하면 된다.
 - 유한한 BATES 스택의 표현력은 제한적이어서 L3(임의 곡선)는 대부분 도달 불가능할 가능성이 크다. `evaluate.py --reference-budget`이 목표별 도달 가능 하한을 추정한다.
-- 시뮬레이터 결과의 물리적 타당성(알림 2건 포함)은 검증하지 않았다. finocyl 등 슬릿형은 아직 구현하지 않았다(같은 `grain_rules` 인터페이스로 확장 예정, FMM 계산이라 1회 시간부터 측정 필요).
+- 시뮬레이터 결과의 물리적 타당성(알림 2건 포함)은 검증하지 않았다. 슬릿형은 구현했지만 실제 시뮬레이터로 실행해 보지 못했다(위 "2단계" 참고).
 - 시드 반복·함수 유형 단위 일반화 분할은 아직 없다(`--seed`, `--split-seed`로 시드 반복은 가능).

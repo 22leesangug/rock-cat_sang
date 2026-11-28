@@ -14,7 +14,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .grain_rules import BatesSpace
 
 
 @dataclass
@@ -57,7 +56,7 @@ def trim_zero_ends(t: np.ndarray, f: np.ndarray, rel: float = 1e-3) -> tuple[np.
 class OpenMotorSim:
     """sim.run(p) -> SimResult for a design vector p of the given design space."""
 
-    def __init__(self, source_root, fixture, space: BatesSpace, trim_ends: bool = True):
+    def __init__(self, source_root, fixture, space, trim_ends: bool = True, map_dim: int | None = None):
         source_root = Path(source_root).resolve()
         if not (source_root / "motorlib" / "motor.py").is_file():
             raise FileNotFoundError(f"openMotor source missing at {source_root}")
@@ -68,6 +67,8 @@ class OpenMotorSim:
         self.space = space
         self.trim_ends = trim_ends
         self.base = load_fixture_data(Path(fixture))
+        if map_dim:                                   # FMM grid resolution: lower = faster, coarser (min 250)
+            self.base["config"]["mapDim"] = int(map_dim)
         self.n_real_sims = 0
 
     def run(self, p) -> SimResult:
@@ -83,7 +84,8 @@ class OpenMotorSim:
                 motor = self._Motor(data)
                 res = motor.runSimulation()
         except Exception as exc:                       # simulator crash -> invalid design
-            return SimResult(False, f"exception: {type(exc).__name__}", seconds=time.perf_counter() - t0)
+            return SimResult(False, f"exception: {type(exc).__name__}: {str(exc)[:120]}",
+                            seconds=time.perf_counter() - t0)
         sec = time.perf_counter() - t0
         self.n_real_sims += 1
         n_alerts = len(res.alerts)

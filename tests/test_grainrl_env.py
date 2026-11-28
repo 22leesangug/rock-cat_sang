@@ -93,3 +93,39 @@ def test_exact_design_passes_and_baselines_run(library):
     for fn in (random_search, evolution_search, random_edit):
         out = fn(ev, SPACE, t, 25, np.random.default_rng(1))
         assert 0 <= out["final_max_error"] <= 1 and len(out["trace_best_max_error"]) <= 25
+
+
+# ------------------------------------------------------------------ finocyl family
+def test_finocyl_space_is_valid_by_construction_and_decodes():
+    from grainrl.grain_rules import FinocylSpace, make_space
+    sp = make_space("finocyl")
+    assert isinstance(sp, FinocylSpace) and sp.n_params == 4 * 2 + 1 and sp.rules_version == "finocyl-v1"
+    rng = np.random.default_rng(0)
+    corners = [np.zeros(sp.n_params), np.ones(sp.n_params)]
+    for p in corners + [sp.sample(rng) for _ in range(3000)]:
+        assert sp.violations(p) == []
+        d = sp.decode(p)
+        assert len(d) == 2 and all(g["type"] == "Finocyl" for g in d)
+        fins = {g["properties"]["numFins"] for g in d}
+        assert len(fins) == 1 and 3 <= fins.pop() <= 8
+        for g in d:
+            q = g["properties"]
+            assert q["finLength"] > 0 and q["finWidth"] > 0
+            assert q["coreDiameter"] + 2 * q["finLength"] < q["diameter"]
+    assert {sp.num_fins(np.r_[np.zeros(8), x]) for x in np.linspace(0, 1, 101)} == {3, 4, 5, 6, 7, 8}
+    assert sp.violations(np.full(9, 1.2)) and sp.violations(np.full(8, 0.5))
+    q = sp.apply_action(sp.center(), 1, (0.1, 0.025))
+    assert q[0] == pytest.approx(0.6) and np.array_equal(q[1:], sp.center()[1:])
+
+
+def test_make_space_rejects_unknown_family_and_factory_checks_library(library):
+    from grainrl.factory import make_env
+    from grainrl.grain_rules import make_space
+    with pytest.raises(ValueError):
+        make_space("moon")
+    cfg = {"sim": "fake", "library": str(library), "family": "bates", "n_grains": 3, "seed": 0}
+    assert make_env(cfg).space.n_params == 6                     # matches the 3-grain library
+    with pytest.raises(ValueError, match="another design space"):
+        make_env({**cfg, "n_grains": 4})                         # 8 variables vs 6 in the library
+    with pytest.raises(ValueError, match="fake simulator"):
+        make_env({**cfg, "family": "finocyl", "n_grains": 3})

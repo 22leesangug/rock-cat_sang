@@ -23,8 +23,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from grainrl import GENERATOR_VERSION  # noqa: E402
-from grainrl.factory import make_env  # noqa: E402
-from grainrl.grain_rules import RULES_VERSION  # noqa: E402
+from grainrl.factory import build_space, make_env  # noqa: E402
 from grainrl.rollout import validation_score  # noqa: E402
 from grainrl.targets import LEVELS  # noqa: E402
 
@@ -46,7 +45,7 @@ def make_train_env(cfg: dict, rank: int):
 def build_config(a) -> dict:
     return {
         "source_root": a.source_root, "fixture": a.fixture, "library": a.library, "sim": a.sim,
-        "n_grains": a.n_grains, "blur": a.blur, "seed": a.seed, "split_seed": a.split_seed,
+        "family": a.family, "n_grains": a.n_grains, "map_dim": a.map_dim, "blur": a.blur, "seed": a.seed, "split_seed": a.split_seed,
         "level_weights": [float(w) for w in a.level_weights.split(",")],
         "env": {"max_edits": a.max_edits, "steps": [float(s) for s in a.steps.split(",")],
                 "stop_on_success": True, "success_bonus": a.success_bonus},
@@ -59,7 +58,9 @@ def main():
     ap.add_argument("--fixture", default="")
     ap.add_argument("--library", required=True)
     ap.add_argument("--sim", choices=["openmotor", "fake"], default="openmotor")
-    ap.add_argument("--n-grains", type=int, default=4)
+    ap.add_argument("--family", choices=["bates", "finocyl"], default="bates")
+    ap.add_argument("--n-grains", type=int, default=None, help="default: 4 (bates) / 2 (finocyl)")
+    ap.add_argument("--map-dim", type=int, default=None, help="override openMotor mapDim (FMM grains only)")
     ap.add_argument("--n-envs", type=int, default=8)
     ap.add_argument("--total-steps", type=int, default=300_000)
     ap.add_argument("--seed", type=int, default=0)
@@ -84,7 +85,7 @@ def main():
     run_dir.mkdir(parents=True, exist_ok=False)
     (run_dir / "config.json").write_text(json.dumps(
         {"config": cfg, "git_commit": git_commit(), "generator_version": GENERATOR_VERSION,
-         "rules_version": RULES_VERSION, "args": vars(a)}, indent=2), encoding="utf-8")
+         "rules_version": build_space(cfg).rules_version, "args": vars(a)}, indent=2), encoding="utf-8")
 
     val_env = make_env(cfg, rank=999, split="val")
     val_targets = {lv: val_env.sampler.fixed_set("val", lv, a.n_val) for lv in LEVELS}

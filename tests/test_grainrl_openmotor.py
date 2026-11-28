@@ -42,3 +42,21 @@ def test_invalid_design_is_reported_not_raised():
     ev, space = make()
     r = ev.simulate(np.full(space.n_params, 2.0))
     assert not r.valid and r.reason.startswith("pre-rule")
+
+
+def test_finocyl_designs_pass_openmotors_own_geometry_checks():
+    """Cross-check of our pre-rules against openMotor's getGeometryErrors (no simulation needed)."""
+    import sys
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    from motorlib.grains import grainTypes
+    from grainrl.grain_rules import make_space
+    sp = make_space("finocyl", 3)
+    rng = np.random.default_rng(0)
+    designs = [np.zeros(sp.n_params), np.ones(sp.n_params), sp.center()] + [sp.sample(rng) for _ in range(400)]
+    for p in designs:
+        for entry in sp.decode(p):
+            g = grainTypes[entry["type"]]()
+            g.setProperties(entry["properties"])
+            problems = [a.description for a in g.getGeometryErrors()]
+            assert problems == [], (problems, entry)
