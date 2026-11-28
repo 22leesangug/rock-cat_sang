@@ -15,29 +15,60 @@
 | `grainrl/baselines.py` | 무작위 편집, 무작위 탐색, (1+4) 진화, 도달가능성 참고 탐색 |
 | `scripts/make_targets.py`, `train_ppo.py`, `evaluate.py` | 목표 라이브러리 생성 → 학습 → 평가·그래프 |
 
-## 실행 (Windows PowerShell, 프로젝트 루트, 기존 README의 openMotor 설치 후)
+## 실행 (Windows, 프로젝트 루트, 기존 README대로 openMotor를 빌드한 `.venv`에서)
+
+**패키지 설치 주의**: 이 환경은 openMotor 빌드 때문에 `numpy==1.24.3`을 쓴다. `requirements.txt`의 numpy는 `>=1.26`이라 같은 `.venv`에서
+`pip install -r requirements.txt`를 하면 numpy가 올라가 openMotor 확장이 깨질 수 있으니 **하지 말고**, README의 PPO 단계(80~81행)에 적힌 명령으로 설치하고
+그래프용 패키지만 추가한다.
 
 ```powershell
-pip install -r requirements.txt
-
-# 0) 파이프라인 점검 — openMotor 없이 해석식 모의 시뮬레이터 (결과를 보고하지 말 것)
-python scripts/make_targets.py --sim fake --n 400 --workers 4 --out results/targets_fake.npz
-python scripts/train_ppo.py --sim fake --library results/targets_fake.npz --n-envs 4 --total-steps 20000 --eval-every 5000
-
-# 1) 실제 openMotor로 L1 목표 라이브러리 생성 (3000개, 병렬)
-python scripts/make_targets.py --source-root vendor/openMotor --fixture vendor/openMotor/test/data/regression/simple/motor.ric --n 3000 --workers 12 --out results/targets_l1.npz
-
-# 2) 학습 (결과: results/ppo-<시각>-s<시드>/)
-python scripts/train_ppo.py --source-root vendor/openMotor --fixture vendor/openMotor/test/data/regression/simple/motor.ric --library results/targets_l1.npz --n-envs 12 --total-steps 300000 --blur 0.02
-
-# 3) 평가 (검증에서 고른 best 체크포인트, 미학습 시험 목표 레벨별 64개)
-python scripts/evaluate.py --run-dir results/ppo-<...> --which best --n-test 64 --workers 12 --reference-budget 600
-
-# 테스트
-$env:OPENMOTOR_ROOT = "vendor/openMotor"; pytest tests/test_grainrl_*.py -q
+.\.venv\Scripts\python.exe -m pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu   # 이미 설치했다면 생략
+.\.venv\Scripts\python.exe -m pip install gymnasium==1.0.0 stable-baselines3==2.4.1                      # 이미 설치했다면 생략
+.\.venv\Scripts\python.exe -m pip install "matplotlib>=3.8,<3.11"
+.\.venv\Scripts\python.exe -c "import numpy, torch, gymnasium, stable_baselines3; print(numpy.__version__)"   # 1.24.3 이어야 함
 ```
 
-`--blur 0`(기본)은 공식 기준 그대로다. 평가는 어떤 설정이든 공식 기준(블러 없음) 결과를 항상 함께 기록한다.
+### 1단계: 점검 (2~4분, 결과 아님)
+
+```powershell
+.\check-grain.cmd
+```
+
+패키지 → openMotor 1회 실행(시간·알림 수) → 작은 목표 라이브러리 → gymnasium `check_env` → PPO 미니 학습(워커 2개) → 평가·그래프까지 한 번에 확인한다.
+첫 `FAIL`에서 멈추고 원인을 출력한다. 실패하면 출력 전체를 보내 달라.
+
+### 2단계: 본 실행
+
+```powershell
+.\train-grain.cmd 0      # 시드 0. 이어서 1, 2 ... 로 시드 반복
+```
+
+설정(워커 수 14, 300k 스텝, 블러 0.02, 라이브러리 3000개)은 파일 상단에서 바꾼다. 하는 일: L1 목표 라이브러리 생성(최초 1회) → PPO 학습 → 미학습 시험 목표
+(레벨당 64개)에서 정책·무작위 편집·무작위 탐색·진화 탐색·도달가능성 참고 비교 → 그래프. 소요 시간은 아직 측정하지 못했다.
+(추정: 시뮬레이션 1회 0.03~0.07초 기준으로 학습 30~60분, 평가 10~20분 정도. 틀릴 수 있다.)
+
+결과 폴더 `results/ppo-<시각>-s<시드>/` 안의 `eval-best/summary.json`, `per_target.csv`, `val_log.csv`, `config.json`과 그림 3장
+(`training_curves.png`, `eval-best/improvement_traces.png`, `eval-best/examples.png`)을 보내 주면 분석하고 다음 수정안을 낸다.
+
+시드 여러 개를 합쳐 표로 만들기:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\aggregate.py --which best results\ppo-*-s0 results\ppo-*-s1 results\ppo-*-s2 --out results\summary.md
+```
+
+### 개별 명령 (필요할 때만)
+
+```powershell
+python scripts/make_targets.py --source-root vendor/openMotor --fixture vendor/openMotor/test/data/regression/simple/motor.ric --n 3000 --workers 14 --out results/targets_l1.npz
+python scripts/train_ppo.py --source-root vendor/openMotor --fixture vendor/openMotor/test/data/regression/simple/motor.ric --library results/targets_l1.npz --n-envs 14 --total-steps 300000 --blur 0.02
+python scripts/evaluate.py --run-dir results/ppo-<...> --which best --n-test 64 --workers 14 --reference-budget 600
+python scripts/plot_training.py --run-dir results/ppo-<...>
+# 테스트 (모의 시뮬레이터 + 실제 openMotor)
+$env:OPENMOTOR_ROOT = "vendor/openMotor"; pytest tests/test_grainrl_*.py -q
+# 파이프라인 모양만 openMotor 없이 점검: --sim fake (이 결과는 절대 보고하지 말 것)
+```
+
+`--blur 0`은 공식 기준 그대로다. 평가는 설정과 무관하게 공식 기준(블러 없음) 결과를 항상 함께 기록한다. 연구실 서버에서 시드를 동시에 돌릴 때는 워커 수를 코어 수에 맞춰 나눠 쓴다.
 
 ## 설계 요약
 
@@ -71,7 +102,7 @@ $env:OPENMOTOR_ROOT = "vendor/openMotor"; pytest tests/test_grainrl_*.py -q
 
 ## 검증하지 못한 것 (솔직한 한계)
 
-- **PPO 학습은 한 번도 실행하지 못했다.** 작성 환경에 torch·stable-baselines3가 없어 `train_ppo.py`는 문법 검사만 했고, 환경은 임시 gymnasium 스텁으로 점검했다. 실제 `check_env`(tests/test_grainrl_env.py)와 학습 실행은 로컬에서 처음 돈다. 하이퍼파라미터(`n_steps`, `ent_coef`, 신경망 크기, 보상 규모)는 조정되지 않은 초기값이다.
+- **실제 PPO 학습은 한 번도 실행하지 못했다.** 작성 환경에 torch·stable-baselines3·gymnasium이 없다. 우리 스크립트의 로직(로그 기록, 체크포인트 저장, 모델 불러오기 평가, 그래프)은 SB3 인터페이스를 흉내 낸 임시 스텁으로 끝까지 돌려 확인했지만, **실제 SB3·gymnasium과의 호환은 `check-grain.cmd`가 로컬에서 처음 확인한다.** 하이퍼파라미터(`n_steps`, `ent_coef`, 신경망 크기, 보상 규모)는 조정되지 않은 초기값이다.
 - 정책이 무작위·진화 탐색을 이기는지는 미지수다. 이기지 못해도 정직한 결과로 보고하면 된다.
 - 유한한 BATES 스택의 표현력은 제한적이어서 L3(임의 곡선)는 대부분 도달 불가능할 가능성이 크다. `evaluate.py --reference-budget`이 목표별 도달 가능 하한을 추정한다.
 - 시뮬레이터 결과의 물리적 타당성(알림 2건 포함)은 검증하지 않았다. finocyl 등 슬릿형은 아직 구현하지 않았다(같은 `grain_rules` 인터페이스로 확장 예정, FMM 계산이라 1회 시간부터 측정 필요).

@@ -19,7 +19,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Syntax check
-        run: python -m compileall -q world_model_poc.py benchmark_training.py transport_benchmark.py benchmark_external.py benchmark_openmotor_fixed.py probe_openmotor_ppo.py estimate_capacity.py tests
+        run: python -m compileall -q world_model_poc.py benchmark_training.py transport_benchmark.py benchmark_external.py benchmark_openmotor_fixed.py probe_openmotor_ppo.py estimate_capacity.py compare_csv.py grainrl scripts tests
       - name: Interface + timing tests
         run: python -m pytest -q
       - name: Minimal full training run

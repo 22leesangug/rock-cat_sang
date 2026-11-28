@@ -1,0 +1,61 @@
+"""Combine several runs (e.g. different training seeds) into one table: mean [min - max] over runs.
+
+    python scripts/aggregate.py --which best results/ppo-*-s0 results/ppo-*-s1 results/ppo-*-s2 --out results/summary.md
+
+Reads <run>/eval-<which>/summary.json written by scripts/evaluate.py. Baselines use fixed seeds
+and the same test targets in every run, so their numbers are identical across runs; only the
+PPO rows are expected to vary with the training seed. Test targets are identical across runs only
+if --split-seed is the same.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+
+COLUMNS = [("pass_rate_official", "pass rate (official)", "{:.3f}"),
+           ("mean_official_max_error", "max error (official)", "{:.3f}"),
+           ("mean_official_mae", "MAE (official)", "{:.3f}"),
+           ("mean_final_max_error", "max error (configured)", "{:.3f}")]
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("runs", nargs="+")
+    ap.add_argument("--which", default="best")
+    ap.add_argument("--out", default=None)
+    a = ap.parse_args(argv)
+
+    summaries = []
+    for r in a.runs:
+        f = Path(r) / f"eval-{a.which}" / "summary.json"
+        if not f.exists():
+            raise SystemExit(f"missing {f}; run scripts/evaluate.py first")
+        summaries.append(json.loads(f.read_text(encoding="utf-8")))
+
+    lines = [f"Runs: {len(summaries)} (checkpoint: {a.which}); cells are mean [min - max] over runs.", ""]
+    for lv in ["L1", "L2", "L3"]:
+        methods = sorted({m for s in summaries for m in s["levels"].get(lv, {})})
+        if not methods:
+            continue
+        lines += [f"### {lv}", "", "| method | n runs | " + " | ".join(c[1] for c in COLUMNS) + " |",
+                  "|---|---:|" + "---:|" * len(COLUMNS)]
+        for m in methods:
+            rows = [s["levels"][lv][m] for s in summaries if m in s["levels"].get(lv, {})]
+            cells = []
+            for key, _, fmt in COLUMNS:
+                v = [r[key] for r in rows if r.get(key) is not None]
+                cells.append("n/a" if not v else f"{fmt.format(np.mean(v))} [{fmt.format(min(v))} - {fmt.format(max(v))}]")
+            lines.append(f"| {m} | {len(rows)} | " + " | ".join(cells) + " |")
+        lines.append("")
+    text = "\n".join(lines)
+    print(text)
+    if a.out:
+        Path(a.out).write_text(text, encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

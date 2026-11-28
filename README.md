@@ -109,3 +109,8 @@ https://github.com/Gyashu5622/rock-cat/actions
 GitHub Linux CPU 측정값은 Windows PC의 실제 성능과 다릅니다. 각 시스템의 결과를 별도로 기록하세요.
 
 **남은 검증:** 실제 목표 프로파일에 대한 정책 학습·수렴과 월드모델 정확도, 일반화 성능은 현재 계측만으로 증명되지 않습니다.
+
+## 그레인 형상 강화학습 (시뮬레이션 전용)
+
+openMotor 안에서 BATES 스택의 형상 변수를 편집해 목표 추력 곡선에 맞추는 PPO 파이프라인은 [docs/GRAIN_RL.md](docs/GRAIN_RL.md)에 있다.
+처음에는 `check-grain.cmd`로 설치·실행을 점검하고, 이어서 `train-grain.cmd`로 본 실행을 한다.

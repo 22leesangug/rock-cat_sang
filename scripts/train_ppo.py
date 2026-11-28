@@ -37,6 +37,12 @@ def git_commit() -> str:
         return "unknown"
 
 
+def make_train_env(cfg: dict, rank: int):
+    """Training environment with SB3's Monitor (adds ep_rew_mean to the console log)."""
+    from stable_baselines3.common.monitor import Monitor
+    return Monitor(make_env(cfg, rank, "train"))
+
+
 def build_config(a) -> dict:
     return {
         "source_root": a.source_root, "fixture": a.fixture, "library": a.library, "sim": a.sim,
@@ -114,7 +120,7 @@ def main():
             self.val_f.flush()
             self.train_f.flush()
             print(f"[val @ {self.num_timesteps}] max_error {v['max_error']:.3f} mae {v['mae']:.3f} "
-                  f"pass {v['pass_rate']:.2f}", flush=True)
+                  f"pass {v['pass_rate']:.2f}  ({(time.time() - t_start) / 60:.1f} min elapsed)", flush=True)
             if score < self.best:
                 self.best = score
                 self.model.save(run_dir / "best")
@@ -124,13 +130,16 @@ def main():
             self.train_f.close()
             self.val_f.close()
 
-    vec = SubprocVecEnv([functools.partial(make_env, cfg, rank, "train") for rank in range(a.n_envs)])
+    t_start = time.time()
+    vec = SubprocVecEnv([functools.partial(make_train_env, cfg, rank) for rank in range(a.n_envs)])
     model = PPO("MlpPolicy", vec, n_steps=128, batch_size=256, n_epochs=6, gamma=0.99, ent_coef=0.01,
                 learning_rate=3e-4, seed=a.seed, device=a.device, verbose=1,
                 policy_kwargs={"net_arch": [256, 256]})
     model.learn(total_timesteps=a.total_steps, callback=Log())
     model.save(run_dir / "last")
     vec.close()
+    (run_dir / "done.json").write_text(json.dumps(
+        {"train_minutes": (time.time() - t_start) / 60, "total_steps": a.total_steps}), encoding="utf-8")
     print("saved to", run_dir)
 
 
