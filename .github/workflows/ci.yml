@@ -2,7 +2,7 @@ name: world-model-poc checks
 
 on:
   push:
-    branches: [world-model-poc]
+    branches: [world-model-poc, "claude/**"]
   pull_request:
 
 jobs:
@@ -21,7 +21,7 @@ jobs:
       - name: Syntax check
         run: python -m compileall -q world_model_poc.py benchmark_training.py transport_benchmark.py benchmark_external.py benchmark_openmotor_fixed.py probe_openmotor_ppo.py estimate_capacity.py compare_csv.py grainrl scripts tests
       - name: Interface + timing tests
-        run: python -m pytest -q
+        run: python -m pytest -q -rs   # -rs lists skipped tests (the real-openMotor ones run in the other job)
       - name: Minimal full training run
         run: python world_model_poc.py --collect-steps 100 --model-epochs 1 --ppo-steps 128 --eval-episodes 1 --out results/ci
       - name: End-to-end timing (no added delay)
@@ -85,6 +85,10 @@ jobs:
       - name: PPO rollout with actual unchanged openMotor simulation
         run: |
           python probe_openmotor_ppo.py --source-root vendor/openMotor --fixture vendor/openMotor/test/data/regression/simple/motor.ric --steps 128 --output results/openmotor_ppo_probe.json
+      - name: Grain RL tests against the actual openMotor
+        run: |
+          python -m pip install pytest "matplotlib>=3.8,<3.11"
+          OPENMOTOR_ROOT=vendor/openMotor python -m pytest tests/test_grainrl_*.py -q -rs
       - name: Upload real openMotor timing reports
         if: always()
         uses: actions/upload-artifact@v4

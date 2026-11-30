@@ -51,7 +51,9 @@
 결과 폴더 `results/ppo-<시각>-s<시드>/` 안의 `eval-best/summary.json`, `per_target.csv`, `val_log.csv`, `config.json`과 그림 3장
 (`training_curves.png`, `eval-best/improvement_traces.png`, `eval-best/examples.png`)을 보내 주면 분석하고 다음 수정안을 낸다.
 
-시드 여러 개를 합쳐 표로 만들기:
+시드 여러 개를 합쳐 표로 만들기. `evaluate.py`는 평가 예산, 허용오차, 블러, 설계 공간, 테스트 목표 전체의 해시(`comparability`)를 `summary.json`에 저장하고,
+`aggregate.py`는 이 값이 하나라도 다른 실행은 **합치지 않고 오류로 멈춘다**(예: 평가 예산 8회와 80회의 성공률을 평균 내는 실수 방지). 같은 조건이면 표 머리에 그 조건을 적는다.
+시드를 바꿔도 테스트 목표가 같으려면 `--split-seed`와 목표 라이브러리가 같아야 한다. 일부러 섞어 보려면 `--allow-mismatch`(표에 경고가 붙는다):
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\aggregate.py --which best results\ppo-*-s0 results\ppo-*-s1 results\ppo-*-s2 --out results\summary.md
@@ -129,6 +131,9 @@ BATES 스택은 그레인이 차례로 소진될 때 계단 모양 곡선만 만
 3. 위 수치는 이 샌드박스에서 모은 소규모(목표 30개, 탐색 6~8개) 측정이며 통계적 결론이 아니다.
 
 ## 검증하지 못한 것 (솔직한 한계)
+
+- **월드모델(대리 모델) 기반 학습은 이 그레인 파이프라인에 구현돼 있지 않다.** 정책은 실제 openMotor를 직접 호출하며 학습한다(BATES는 약 0.05초라 가능했다). 저장소의 `world_model_poc.py`·`benchmark_training.py`는 Pendulum-v1 전용이고
+  README에도 "실제 openMotor에 연결된 월드모델은 아니다"라고 적혀 있다. 월드모델이 도움이 되는지는 현재 코드로 입증할 수 없다. 슬릿형처럼 시뮬레이션이 느린 구간에서 추가할 후보이며, 필요하면 같은 평가 조건(예산, 테스트 목표)으로 비교한다.
 
 - **실제 PPO 학습은 한 번도 실행하지 못했다.** 작성 환경에 torch·stable-baselines3·gymnasium이 없다. 우리 스크립트의 로직(로그 기록, 체크포인트 저장, 모델 불러오기 평가, 그래프)은 SB3 인터페이스를 흉내 낸 임시 스텁으로 끝까지 돌려 확인했지만, **실제 SB3·gymnasium과의 호환은 `check-grain.cmd`가 로컬에서 처음 확인한다.** 하이퍼파라미터(`n_steps`, `ent_coef`, 신경망 크기, 보상 규모)는 조정되지 않은 초기값이다.
 - 정책이 무작위·진화 탐색을 이기는지는 미지수다. 이기지 못해도 정직한 결과로 보고하면 된다.

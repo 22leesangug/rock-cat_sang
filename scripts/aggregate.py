@@ -23,11 +23,31 @@ COLUMNS = [("pass_rate_official", "pass rate (official)", "{:.3f}"),
            ("mean_gap_closed", "gap to reference closed", "{:.3f}")]
 
 
+def check_comparable(summaries: list[dict], names: list[str]) -> list[str]:
+    """Differences in the settings that decide what a success rate means; empty = comparable."""
+    comps = []
+    for s, n in zip(summaries, names):
+        if "comparability" not in s:
+            raise SystemExit(f"{n}: summary.json has no 'comparability' block (written by an older evaluate.py); "
+                             "run scripts/evaluate.py again with the current version")
+        comps.append(s["comparability"])
+    problems = []
+    for key in sorted({k for c in comps for k in c}):
+        values = [json.dumps(c.get(key), sort_keys=True) for c in comps]
+        if len(set(values)) > 1:
+            shown = ", ".join(f"{n}={v.strip(chr(34))[:12] + '...' if key == 'test_targets_sha256' else v}"
+                              for n, v in zip(names, values))
+            problems.append(f"{key}: {shown}")
+    return problems
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("runs", nargs="+")
     ap.add_argument("--which", default="best")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--allow-mismatch", action="store_true",
+                    help="average runs even though their evaluation settings differ (a warning is printed in the table)")
     a = ap.parse_args(argv)
 
     summaries = []
@@ -37,7 +57,20 @@ def main(argv=None) -> int:
             raise SystemExit(f"missing {f}; run scripts/evaluate.py first")
         summaries.append(json.loads(f.read_text(encoding="utf-8")))
 
+    problems = check_comparable(summaries, [Path(r).name for r in a.runs])
+    if problems and not a.allow_mismatch:
+        raise SystemExit("These runs are not comparable, nothing was averaged:\n  " + "\n  ".join(problems) +
+                         "\nRe-run evaluate.py with identical settings (same --n-test, --reference-budget, --split-seed, "
+                         "library, max_edits), or pass --allow-mismatch to see the table anyway.")
+    c0 = summaries[0]["comparability"]
     lines = [f"Runs: {len(summaries)} (checkpoint: {a.which}); cells are mean [min - max] over runs.", ""]
+    if problems:
+        lines += ["**WARNING: runs differ in evaluation settings, so these averages mix different problems:**"] + \
+                 [f"- {p}" for p in problems] + [""]
+    else:
+        lines += [f"Same conditions in every run: {c0['budget_evaluations']} candidate evaluations per target, "
+                  f"{c0['n_test_per_level']} test targets per level (sha256 {c0['test_targets_sha256'][:12]}), "
+                  f"tolerances {c0['tolerances']}, {c0['family']} x{c0['n_grains']}, blur {c0['blur']}.", ""]
     for lv in ["L1", "L2", "L3"]:
         methods = sorted({m for s in summaries for m in s["levels"].get(lv, {})})
         if not methods:

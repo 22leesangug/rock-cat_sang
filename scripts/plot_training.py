@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -49,8 +50,17 @@ def main(argv=None) -> int:
     import matplotlib.pyplot as plt
 
     run = Path(a.run_dir)
+    if not run.is_dir():
+        print(f"run directory not found: {run}", file=sys.stderr)
+        return 2
     val = read_csv(run / "val_log.csv") if (run / "val_log.csv").exists() else {}
     trn = read_csv(run / "train_log.csv") if (run / "train_log.csv").exists() else {}
+    if not val and not trn:
+        print(f"no training data in {run}: val_log.csv / train_log.csv are missing or have no rows "
+              "(wrong folder, or the run stopped before its first log). No figure written.", file=sys.stderr)
+        return 2
+    if not val or not trn:
+        print("warning: only one of val_log.csv / train_log.csv has data; some panels will be empty", file=sys.stderr)
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.2))
 
     ax = axes[0]

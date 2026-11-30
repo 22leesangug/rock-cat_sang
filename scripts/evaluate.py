@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import multiprocessing as mp
 import sys
@@ -19,7 +20,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from grainrl import baselines  # noqa: E402
+from grainrl import GENERATOR_VERSION, baselines  # noqa: E402
+from grainrl.curves import MAE_TOL, MAX_ERROR_TOL  # noqa: E402
 from grainrl.factory import build_evaluator, make_env  # noqa: E402
 from grainrl.rollout import run_episode  # noqa: E402
 from grainrl.targets import LEVELS  # noqa: E402
@@ -41,6 +43,17 @@ def _job(args):
     out = METHODS[method](_EV, _SPACE, target, budget, rng, **kw)
     out.update(target_id=target.tid, level=target.level, method=method)
     return out
+
+
+def targets_digest(targets: dict) -> str:
+    """Fingerprint of the exact test curves (ids and every sample), in a fixed order."""
+    h = hashlib.sha256()
+    for lv in LEVELS:
+        for t in targets[lv]:
+            h.update(t.tid.encode())
+            h.update(np.ascontiguousarray(t.x, dtype=np.float64).tobytes())
+            h.update(np.ascontiguousarray(t.y, dtype=np.float64).tobytes())
+    return h.hexdigest()
 
 
 def add_reference_gap(rows: list[dict]) -> None:
@@ -127,7 +140,18 @@ def main():
 
     add_reference_gap(rows)
     summary = {"run_dir": str(run), "checkpoint": a.which, "budget_evaluations": budget,
-               "blur": cfg["blur"], "tolerances": {"max_error": 0.05, "mae": 0.02}, "levels": {}}
+               "blur": cfg["blur"], "tolerances": {"max_error": MAX_ERROR_TOL, "mae": MAE_TOL},
+               # everything that must be identical before success rates of two runs may be averaged
+               "comparability": {
+                   "family": env.space.family, "n_grains": env.space.n_grains,
+                   "rules_version": env.space.rules_version, "map_dim": cfg.get("map_dim"),
+                   "blur": cfg["blur"], "checkpoint": a.which, "budget_evaluations": budget,
+                   "tolerances": {"max_error": MAX_ERROR_TOL, "mae": MAE_TOL},
+                   "n_test_per_level": a.n_test, "reference_budget": a.reference_budget,
+                   "generator_version": GENERATOR_VERSION,
+                   "test_targets_sha256": targets_digest(targets)},
+               "test_target_ids": {lv: [t.tid for t in targets[lv]] for lv in LEVELS},
+               "levels": {}}
     for lv in LEVELS:
         summary["levels"][lv] = {}
         for meth in sorted({r["method"] for r in rows}):
