@@ -126,7 +126,15 @@ def main(argv=None) -> int:
         f = r / f"eval-{a.which}" / "summary.json"
         if not f.exists():
             raise SystemExit(f"missing {f}; run scripts/evaluate.py first")
-        summaries.append(json.loads(f.read_text(encoding="utf-8")))
+        summary = json.loads(f.read_text(encoding="utf-8"))
+        for level, methods in summary["levels"].items():
+            for method, metrics in methods.items():
+                rate = metrics.get("pass_rate_official")
+                if rate is None:
+                    continue
+                if type(rate) not in (int, float) or not 0 <= rate <= 1:
+                    raise SystemExit(f"{f}: {level}.{method}.pass_rate_official must be between 0 and 1, got {rate!r}")
+        summaries.append(summary)
 
     dup = find_duplicates(runs, summaries)
     if dup:

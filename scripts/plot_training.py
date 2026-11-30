@@ -19,18 +19,49 @@ from pathlib import Path
 import numpy as np
 
 
-def read_csv(path: Path) -> dict[str, np.ndarray]:
-    with path.open("r", encoding="utf-8", newline="") as fh:
-        rows = list(csv.DictReader(fh))
-    if not rows:
+TRAIN_COLUMNS = ("timesteps", "level", "initial_max_error", "final_max_error", "final_passed")
+VAL_COLUMNS = ("timesteps", "max_error", "mae", "pass_rate")
+
+
+def read_csv(path: Path, columns) -> dict[str, np.ndarray]:
+    if not path.exists():
         return {}
-    out = {}
-    for k in rows[0]:
-        try:
-            out[k] = np.array([float(r[k]) for r in rows])
-        except ValueError:
-            out[k] = np.array([r[k] for r in rows])
-    return out
+    lines = path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
+    reader = csv.DictReader(lines)
+    if not reader.fieldnames:
+        return {}
+    for key in columns:
+        if reader.fieldnames.count(key) != 1:
+            raise ValueError(f"{path}:1: expected exactly one column named {key}")
+    data = {key: [] for key in columns}
+    for row in reader:
+        line = reader.line_num
+        location = f"{path}:{line}"
+        missing = next((key for key in reader.fieldnames if row[key] is None), None)
+        if missing or None in row:
+            if missing and line == len(lines) and not lines[-1].endswith("\n"):
+                print(f"warning: {location}: skipping incomplete final row (missing {missing})", file=sys.stderr)
+                break
+            raise ValueError(f"{location}: missing {missing}" if missing else f"{location}: extra CSV fields")
+        for key in columns:
+            raw = row[key]
+            if key == "level":
+                if raw not in ("L1", "L2", "L3"):
+                    raise ValueError(f"{location}: level: unknown level {raw!r}")
+                data[key].append(raw)
+                continue
+            try:
+                value = float(raw)
+            except ValueError:
+                raise ValueError(f"{location}: {key}: expected a number, got {raw!r}") from None
+            if not np.isfinite(value):
+                raise ValueError(f"{location}: {key}: expected a finite number, got {raw!r}")
+            if key == "pass_rate" and not 0 <= value <= 1:
+                raise ValueError(f"{location}: pass_rate must be between 0 and 1")
+            if key == "final_passed" and value not in (0, 1):
+                raise ValueError(f"{location}: final_passed must be 0 or 1")
+            data[key].append(value)
+    return {k: np.asarray(v) for k, v in data.items()} if data["timesteps"] else {}
 
 
 def moving_average(v: np.ndarray, window: int) -> np.ndarray:
@@ -55,8 +86,12 @@ def main(argv=None) -> int:
     if not run.is_dir():
         print(f"run directory not found: {run}", file=sys.stderr)
         return 2
-    val = read_csv(run / "val_log.csv") if (run / "val_log.csv").exists() else {}
-    trn = read_csv(run / "train_log.csv") if (run / "train_log.csv").exists() else {}
+    try:
+        val = read_csv(run / "val_log.csv", VAL_COLUMNS)
+        trn = read_csv(run / "train_log.csv", TRAIN_COLUMNS)
+    except (OSError, ValueError, csv.Error) as exc:
+        print(exc, file=sys.stderr)
+        return 2
     if not val and not trn:
         print(f"no training data in {run}: val_log.csv / train_log.csv are missing or have no rows "
               "(wrong folder, or the run stopped before its first log). No figure written.", file=sys.stderr)
@@ -72,39 +107,45 @@ def main(argv=None) -> int:
     ax.set_title("validation targets (policy, final candidate)")
     ax.set_xlabel("training steps")
     ax.grid(alpha=0.3)
-    ax.legend()
+    if ax.lines:
+        ax.legend()
 
     ax = axes[1]
     if trn:
         for i, lv in enumerate(["L1", "L2", "L3"]):
             m = trn["level"] == lv
-            if m.sum() < 2:
+            if not m.any():
                 continue
             x = trn["timesteps"][m]
             w = min(a.window, int(m.sum()))
-            ax.plot(x[w - 1:], moving_average(trn["final_max_error"][m], w), color=f"C{i}", label=f"{lv} final")
-            ax.plot(x[w - 1:], moving_average(trn["initial_max_error"][m], w), "--", color=f"C{i}", alpha=0.6,
+            marker = "o" if len(x) == w else None
+            ax.plot(x[w - 1:], moving_average(trn["final_max_error"][m], w), marker=marker, color=f"C{i}", label=f"{lv} final")
+            ax.plot(x[w - 1:], moving_average(trn["initial_max_error"][m], w), "--", marker=marker, color=f"C{i}", alpha=0.6,
                     label=f"{lv} initial")
     ax.set_title("training episodes: max error")
     ax.set_xlabel("training steps")
     ax.grid(alpha=0.3)
-    ax.legend(fontsize=7, ncol=2)
+    if ax.lines:
+        ax.legend(fontsize=7, ncol=2)
 
     ax = axes[2]
     if val:
         ax.plot(val["timesteps"], val["pass_rate"], "o-", label="validation")
-    if trn and len(trn["timesteps"]) >= 2:
+    if trn:
         w = min(a.window, len(trn["timesteps"]))
-        ax.plot(trn["timesteps"][w - 1:], moving_average(trn["final_passed"], w), label="training episodes")
+        ax.plot(trn["timesteps"][w - 1:], moving_average(trn["final_passed"], w), 
+                marker="o" if w == len(trn["timesteps"]) else None, label="training episodes")
     ax.set_title("pass rate (configured metric)")
     ax.set_xlabel("training steps")
     ax.set_ylim(-0.02, 1.02)
     ax.grid(alpha=0.3)
-    ax.legend()
+    if ax.lines:
+        ax.legend()
 
     fig.tight_layout()
     out = run / "training_curves.png"
     fig.savefig(out, dpi=140)
+    plt.close(fig)
     print("saved", out)
     return 0
 
