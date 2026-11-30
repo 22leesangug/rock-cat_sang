@@ -45,9 +45,20 @@ for %%K in (surrogate worldmodel) do (
   echo [4/6] PPO practising in the %%K environment, seed %SEED%
   "%PY%" scripts\train_ppo.py --source-root %OM% --fixture %FIX% --library %LIB% --family %FAMILY% --train-env %%K --model !MODEL! --n-envs 8 --total-steps %STEPS% --eval-every 30000 --blur %BLUR% --seed %SEED% --out-dir results\learned-%%K
   if errorlevel 1 exit /b 1
+  set RUN=
+  for /f "delims=" %%d in ('dir /b /ad /o-d "results\learned-%%K\ppo-*-s%SEED%" 2^>nul') do if not defined RUN set "RUN=results\learned-%%K\%%d"
+  if not defined RUN (
+    echo no training run folder found for %%K
+    exit /b 1
+  )
+  echo [5/6] evaluating !RUN! on the REAL simulator, with the surrogate-screening baseline
+  "%PY%" scripts\evaluate.py --run-dir !RUN! --which best --n-test 64 --workers %WORKERS% --reference-budget 600 --surrogate %SURR%
+  if errorlevel 1 exit /b 1
+  "%PY%" scripts\plot_training.py --run-dir !RUN!
+  if errorlevel 1 exit /b 1
+  echo   evaluated: !RUN!\eval-best
 )
 echo.
-echo Next: evaluate each run on the real simulator, e.g.
-echo   %PY% scripts\evaluate.py --run-dir results\learned-surrogate\ppo-... --which best --n-test 64 --workers %WORKERS% --reference-budget 600 --surrogate %SURR%
-echo Send back: %SURR%\meta.json, %WM%\meta.json, the eval-best folders and val_log.csv / train_log.csv of both runs.
+echo [6/6] done. Send back: %SURR%\meta.json, %WM%\meta.json, and from both results\learned-* runs:
+echo   eval-best\summary.json, eval-best\per_target.csv, val_log.csv, train_log.csv, config.json and the PNG files.
 exit /b 0

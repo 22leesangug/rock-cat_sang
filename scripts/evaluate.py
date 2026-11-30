@@ -10,6 +10,8 @@ Optional --reference-budget estimates how close each target can get inside the d
 from __future__ import annotations
 
 import argparse
+import atexit
+import shutil
 import csv
 import hashlib
 import json
@@ -116,8 +118,13 @@ def main():
     run = Path(a.run_dir)
     run_cfg = json.loads((run / "config.json").read_text(encoding="utf-8"))
     cfg = run_cfg["config"]
-    out_dir = run / f"eval-{a.which}"
-    out_dir.mkdir(exist_ok=True)
+    final_dir = run / f"eval-{a.which}"
+    # Everything is written to a scratch folder and published only when the whole evaluation succeeded, so a
+    # failed re-evaluation never leaves new scores next to old pictures (the previous complete result stays).
+    out_dir = run / f".eval-{a.which}.tmp"
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir()
+    atexit.register(shutil.rmtree, out_dir, True)
     env = make_env(cfg, rank=777, split="test")
     steps = tuple(cfg["env"]["steps"])
     budget = cfg["env"]["max_edits"] + 1
@@ -187,6 +194,13 @@ def main():
                         int(r["official_passed"]), r["first_pass_step"], r["n_invalid"]])
 
     plot(rows, summary, targets, env, out_dir, name, a.n_examples)
+    old = run / f".eval-{a.which}.old"
+    shutil.rmtree(old, ignore_errors=True)
+    if final_dir.exists():
+        final_dir.rename(old)
+    out_dir.rename(final_dir)
+    shutil.rmtree(old, ignore_errors=True)
+    out_dir = final_dir
     print(json.dumps({lv: {m: {k: round(v, 4) if isinstance(v, float) else v for k, v in d.items()
                                if k in ("pass_rate_official", "mean_final_max_error", "mean_final_mae",
                                         "mean_reduction_max_error", "mean_gap_closed")}
@@ -217,6 +231,7 @@ def plot(rows, summary, targets, env, out_dir, name, n_examples):
     fig.savefig(out_dir / "improvement_traces.png", dpi=140)
     plt.close(fig)
 
+    n_examples = max(1, min(n_examples, *(len(targets[lv]) for lv in LEVELS)))   # never more examples than targets
     fig, axes = plt.subplots(3, n_examples, figsize=(3.6 * n_examples, 8), squeeze=False)
     for i, lv in enumerate(LEVELS):
         for j in range(n_examples):

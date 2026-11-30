@@ -45,6 +45,8 @@ def main(argv=None) -> int:
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--window", type=int, default=200, help="moving-average window (episodes)")
     a = ap.parse_args(argv)
+    if a.window < 1:
+        ap.error("--window must be at least 1")
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt

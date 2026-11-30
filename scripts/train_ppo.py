@@ -155,7 +155,8 @@ def main():
     model.save(run_dir / "last")
     vec.close()
     (run_dir / "done.json").write_text(json.dumps(
-        {"train_minutes": (time.time() - t_start) / 60, "total_steps": a.total_steps}), encoding="utf-8")
+        {"train_minutes": (time.time() - t_start) / 60, "total_steps": int(model.num_timesteps),
+         "requested_steps": a.total_steps}), encoding="utf-8")
     print("saved to", run_dir)
 
 

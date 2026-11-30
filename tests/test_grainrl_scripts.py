@@ -190,3 +190,47 @@ def test_same_relative_path_on_different_pcs_is_not_a_duplicate(tmp_path):
     d = fake_run(tmp_path, "old2", 0.3, recorded_dir="results/trial", run_id=False)
     q = run("aggregate.py", c, d)
     assert q.returncode != 0 and "run_id" in (q.stderr + q.stdout)
+
+
+def _fake_eval_run(tmp_path):
+    import numpy as np
+    from grainrl.curves import normalize
+    from grainrl.evaluation import FakeSim
+    from grainrl.grain_rules import BatesSpace
+    from grainrl.targets import save_library
+    space, sim, rng, curves, params = BatesSpace(n_grains=3), None, np.random.default_rng(0), [], []
+    sim = FakeSim(space)
+    for _ in range(140):
+        p = space.sample(rng)
+        r = sim.run(p)
+        if r.valid:
+            curves.append(normalize(r.t, r.f))
+            params.append(p)
+    lib = tmp_path / "lib.npz"
+    save_library(lib, curves, np.array(params), {"space": {"family": "bates"}})
+    d = tmp_path / "run"
+    d.mkdir()
+    cfg = {"sim": "fake", "family": "bates", "n_grains": 3, "library": str(lib), "blur": 0.0, "seed": 0,
+           "split_seed": 0, "level_weights": [0.5, 0.3, 0.2], "env": {"max_edits": 5, "steps": [0.1, 0.025]}}
+    (d / "config.json").write_text(json.dumps({"run_id": "x", "config": cfg}))
+    return d
+
+
+def test_small_evaluation_and_failed_reevaluation_keeps_previous_result(tmp_path):
+    d = _fake_eval_run(tmp_path)
+    p = run("evaluate.py", "--run-dir", d, "--which", "random", "--n-test", "1", "--workers", "1")  # default 4 examples, 1 target
+    assert p.returncode == 0, p.stderr[-800:]
+    out = d / "eval-random"
+    assert (out / "examples.png").exists() and (out / "summary.json").exists()
+    before = {f.name: f.read_bytes() for f in out.iterdir()}
+    bad = run("evaluate.py", "--run-dir", d, "--which", "random", "--n-test", "1", "--workers", "1",
+              "--methods", "no_such_method")
+    assert bad.returncode != 0
+    assert {f.name: f.read_bytes() for f in out.iterdir()} == before          # old complete result untouched
+    assert not list(d.glob(".eval-*"))                                         # no scratch folders left behind
+
+
+def test_plot_training_rejects_nonpositive_window(tmp_path):
+    a = fake_run(tmp_path, "w0", 0.1)
+    p = run("plot_training.py", "--run-dir", a, "--window", 0)
+    assert p.returncode == 2 and "window" in p.stderr
