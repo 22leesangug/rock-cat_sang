@@ -114,7 +114,8 @@ def main():
     a = ap.parse_args()
 
     run = Path(a.run_dir)
-    cfg = json.loads((run / "config.json").read_text(encoding="utf-8"))["config"]
+    run_cfg = json.loads((run / "config.json").read_text(encoding="utf-8"))
+    cfg = run_cfg["config"]
     out_dir = run / f"eval-{a.which}"
     out_dir.mkdir(exist_ok=True)
     env = make_env(cfg, rank=777, split="test")
@@ -151,7 +152,7 @@ def main():
             rows += pool.map(_job, jobs, chunksize=2)
 
     add_reference_gap(rows)
-    summary = {"run_dir": str(run), "checkpoint": a.which, "surrogate": a.surrogate, "budget_evaluations": budget,
+    summary = {"run_id": run_cfg.get("run_id"), "run_dir": str(run), "checkpoint": a.which, "surrogate": a.surrogate, "budget_evaluations": budget,
                "blur": cfg["blur"], "tolerances": {"max_error": MAX_ERROR_TOL, "mae": MAE_TOL},
                # everything that must be identical before success rates of two runs may be averaged
                "comparability": {

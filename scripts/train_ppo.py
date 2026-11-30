@@ -17,6 +17,7 @@ import json
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -92,7 +93,7 @@ def main():
     run_dir = Path(a.out_dir) / f"ppo-{time.strftime('%Y%m%d-%H%M%S')}-s{a.seed}"
     run_dir.mkdir(parents=True, exist_ok=False)
     (run_dir / "config.json").write_text(json.dumps(
-        {"config": cfg, "git_commit": git_commit(), "generator_version": GENERATOR_VERSION,
+        {"run_id": uuid.uuid4().hex, "config": cfg, "git_commit": git_commit(), "generator_version": GENERATOR_VERSION,
          "rules_version": build_space(cfg).rules_version, "args": vars(a)}, indent=2), encoding="utf-8")
 
     val_env = make_env(cfg, rank=999, split="val")

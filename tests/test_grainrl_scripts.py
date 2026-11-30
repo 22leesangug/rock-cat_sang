@@ -18,7 +18,7 @@ COMP = {"family": "bates", "n_grains": 4, "rules_version": "bates-v1", "map_dim"
         "test_targets_sha256": "a" * 64}
 
 
-def fake_run(tmp_path, name, pass_rate, comp=None, legacy=False, gap=0.5, train_env=None):
+def fake_run(tmp_path, name, pass_rate, comp=None, legacy=False, gap=0.5, train_env=None, run_id=True, recorded_dir=None):
     d = tmp_path / name
     (d / "eval-best").mkdir(parents=True)
     with (d / "train_log.csv").open("w", newline="") as fh:
@@ -36,8 +36,10 @@ def fake_run(tmp_path, name, pass_rate, comp=None, legacy=False, gap=0.5, train_
             "n_targets": 64, "n_gap_defined": 64 if gap is not None else 0}
     if train_env:
         (d / "config.json").write_text(json.dumps({"config": {"train_env": train_env}}))
-    summary = {"run_dir": str(d), "levels": {lv: {"ppo": stat, "random_search": dict(stat, pass_rate_official=0.0)}
+    summary = {"run_dir": recorded_dir or str(d), "levels": {lv: {"ppo": stat, "random_search": dict(stat, pass_rate_official=0.0)}
                           for lv in ["L1", "L2", "L3"]}}
+    if run_id and not legacy:
+        summary["run_id"] = run_id if isinstance(run_id, str) else f"id-{name}"
     if not legacy:
         summary["comparability"] = dict(COMP, **(comp or {}))
     (d / "eval-best" / "summary.json").write_text(json.dumps(summary))
@@ -151,7 +153,7 @@ def test_aggregate_rejects_the_same_run_under_different_spellings(tmp_path, monk
     os.symlink(a, link)
     assert run("aggregate.py", a, link).returncode != 0
     import shutil
-    shutil.copytree(a, tmp_path / "copy_of_a")                       # a copy still records the original run_dir
+    shutil.copytree(a, tmp_path / "copy_of_a")                       # a copy carries the original run_id
     p = run("aggregate.py", a, tmp_path / "copy_of_a")
     assert p.returncode != 0 and "copy" in (p.stderr + p.stdout)
     assert run("aggregate.py", a, b).returncode == 0
@@ -176,3 +178,15 @@ def test_aggregate_labels_ppo_by_training_environment(tmp_path):
     assert "| ppo[real] |" in out and "| ppo[surrogate] |" in out and "| random_search | 2 |" in out
     same = run("aggregate.py", a, fake_run(tmp_path, "real1", 0.2, train_env="real")).stdout
     assert "| ppo |" in same and "ppo[" not in same
+
+
+def test_same_relative_path_on_different_pcs_is_not_a_duplicate(tmp_path):
+    a = fake_run(tmp_path, "pc1", 0.1, recorded_dir="results/trial", run_id="aaaa")
+    b = fake_run(tmp_path, "pc2", 0.3, recorded_dir="results/trial", run_id="bbbb")
+    p = run("aggregate.py", a, b)
+    assert p.returncode == 0, p.stderr + p.stdout
+    # an older evaluation without run_id keeps the conservative rule
+    c = fake_run(tmp_path, "old1", 0.1, recorded_dir="results/trial", run_id=False)
+    d = fake_run(tmp_path, "old2", 0.3, recorded_dir="results/trial", run_id=False)
+    q = run("aggregate.py", c, d)
+    assert q.returncode != 0 and "run_id" in (q.stderr + q.stdout)

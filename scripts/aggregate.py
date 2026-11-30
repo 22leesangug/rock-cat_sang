@@ -3,7 +3,8 @@
     python scripts/aggregate.py --which best results/ppo-*-s0 results/ppo-*-s1 results/ppo-*-s2 --out results/summary.md
 
 Reads <run>/eval-<which>/summary.json written by scripts/evaluate.py. Rules the script enforces:
-  * the same run given twice (also as `a` and `./a`, or through a symlink) is an error, never averaged twice
+  * the same run given twice (as `a` and `./a`, through a symlink, or as a copied folder with the same run_id)
+    is an error, never averaged twice; different runs that merely share a relative path are fine
   * runs whose evaluation settings differ (budget, tolerances, blur, test targets ...) are not averaged
     unless --allow-mismatch is given (the table then carries a warning)
   * every cell shows how many runs had a defined value: no suffix = all runs, "(1/3)" = only 1 of 3
@@ -31,18 +32,27 @@ COLUMNS = [("pass_rate_official", "pass rate (official)", "{:.3f}"),
 
 
 def find_duplicates(runs: list[Path], summaries: list[dict]) -> list[str]:
-    """The same evaluated run reached through different spellings of its path."""
+    """The same training run given twice.
+
+    Identity is the run_id issued by train_ppo.py (a random id stored in config.json and copied into every
+    evaluation summary), so two different runs that happen to share a relative path on different PCs are NOT
+    confused, while a copied folder is caught. The same folder under two spellings is always caught. Only for
+    summaries from before run_ids existed, equal recorded run_dir values count as a copy (old behaviour)."""
     problems = []
     for i in range(len(runs)):
         for j in range(i + 1, len(runs)):
-            same_dir = runs[i].resolve() == runs[j].resolve()
-            ri, rj = summaries[i].get("run_dir"), summaries[j].get("run_dir")
-            same_recorded = bool(ri) and ri == rj and not same_dir
-            if same_dir:
+            if runs[i].resolve() == runs[j].resolve():
                 problems.append(f"{runs[i]} and {runs[j]} are the same folder ({runs[i].resolve()})")
-            elif same_recorded:
-                problems.append(f"{runs[i]} and {runs[j]} were evaluated from the same run folder ({ri}); "
-                                "one is a copy of the other")
+                continue
+            idi, idj = summaries[i].get("run_id"), summaries[j].get("run_id")
+            if idi and idj:
+                if idi == idj:
+                    problems.append(f"{runs[i]} and {runs[j]} have the same run_id ({idi[:8]}...): one is a copy of the other")
+            else:
+                ri, rj = summaries[i].get("run_dir"), summaries[j].get("run_dir")
+                if ri and ri == rj:
+                    problems.append(f"{runs[i]} and {runs[j]} were evaluated from the same run folder ({ri}) and have no "
+                                    "run_id (older evaluation); if they are different runs, re-run evaluate.py")
     return problems
 
 
