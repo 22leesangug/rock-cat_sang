@@ -39,13 +39,16 @@ def git_commit() -> str:
 def make_train_env(cfg: dict, rank: int):
     """Training environment with SB3's Monitor (adds ep_rew_mean to the console log)."""
     from stable_baselines3.common.monitor import Monitor
+    if cfg.get("train_env", "real") != "real":
+        from grainrl.learned.envs import make_learned_env
+        return Monitor(make_learned_env(cfg, rank, "train"))
     return Monitor(make_env(cfg, rank, "train"))
 
 
 def build_config(a) -> dict:
     return {
         "source_root": a.source_root, "fixture": a.fixture, "library": a.library, "sim": a.sim,
-        "family": a.family, "n_grains": a.n_grains, "map_dim": a.map_dim, "blur": a.blur, "seed": a.seed, "split_seed": a.split_seed,
+        "train_env": a.train_env, "model_path": a.model, "family": a.family, "n_grains": a.n_grains, "map_dim": a.map_dim, "blur": a.blur, "seed": a.seed, "split_seed": a.split_seed,
         "level_weights": [float(w) for w in a.level_weights.split(",")],
         "env": {"max_edits": a.max_edits, "steps": [float(s) for s in a.steps.split(",")],
                 "stop_on_success": True, "success_bonus": a.success_bonus},
@@ -61,6 +64,9 @@ def main():
     ap.add_argument("--family", choices=["bates", "finocyl"], default="bates")
     ap.add_argument("--n-grains", type=int, default=None, help="default: 4 (bates) / 2 (finocyl)")
     ap.add_argument("--map-dim", type=int, default=None, help="override openMotor mapDim (FMM grains only)")
+    ap.add_argument("--train-env", choices=["real", "surrogate", "worldmodel"], default="real",
+                    help="where the policy practises; validation and evaluation are always on the real simulator")
+    ap.add_argument("--model", default=None, help="trained surrogate / world-model folder (for --train-env != real)")
     ap.add_argument("--n-envs", type=int, default=8)
     ap.add_argument("--total-steps", type=int, default=300_000)
     ap.add_argument("--seed", type=int, default=0)
@@ -81,6 +87,8 @@ def main():
     from stable_baselines3.common.vec_env import SubprocVecEnv
 
     cfg = build_config(a)
+    if a.train_env != "real" and not a.model:
+        raise SystemExit("--train-env surrogate|worldmodel needs --model <folder>")
     run_dir = Path(a.out_dir) / f"ppo-{time.strftime('%Y%m%d-%H%M%S')}-s{a.seed}"
     run_dir.mkdir(parents=True, exist_ok=False)
     (run_dir / "config.json").write_text(json.dumps(
@@ -100,7 +108,7 @@ def main():
             self.tw = csv.writer(self.train_f)
             self.vw = csv.writer(self.val_f)
             self.tw.writerow(["timesteps", "level", "initial_max_error", "final_max_error", "final_mae",
-                              "final_passed", "n_invalid"])
+                              "final_passed", "n_invalid", "real_check_max_error", "real_check_mae"])
             self.vw.writerow(["timesteps", "max_error", "mae", "pass_rate", "score"])
 
         def _on_step(self) -> bool:
@@ -108,7 +116,8 @@ def main():
                 s = info.get("episode_summary")
                 if s:
                     self.tw.writerow([self.num_timesteps, s["level"], s["initial_max_error"],
-                                      s["final_max_error"], s["final_mae"], int(s["final_passed"]), s["n_invalid"]])
+                                      s["final_max_error"], s["final_mae"], int(s["final_passed"]), s["n_invalid"],
+                                      s.get("real_check_max_error", float("nan")), s.get("real_check_mae", float("nan"))])
             if self.num_timesteps >= self.next_eval:
                 self.next_eval += a.eval_every
                 self.validate()
@@ -132,7 +141,12 @@ def main():
             self.val_f.close()
 
     t_start = time.time()
-    vec = SubprocVecEnv([functools.partial(make_train_env, cfg, rank) for rank in range(a.n_envs)])
+    makers = [functools.partial(make_train_env, cfg, rank) for rank in range(a.n_envs)]
+    if a.train_env == "real":
+        vec = SubprocVecEnv(makers)
+    else:                                   # learned environments are cheap: one process, models loaded once each
+        from stable_baselines3.common.vec_env import DummyVecEnv
+        vec = DummyVecEnv(makers)
     model = PPO("MlpPolicy", vec, n_steps=128, batch_size=256, n_epochs=6, gamma=0.99, ent_coef=0.01,
                 learning_rate=3e-4, seed=a.seed, device=a.device, verbose=1,
                 policy_kwargs={"net_arch": [256, 256]})

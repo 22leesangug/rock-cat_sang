@@ -36,6 +36,24 @@ def rank_key(c: Candidate, index: int = 0) -> tuple:
     return (not c.passed, c.max_error, c.mae, index)
 
 
+def score_curve(target: Target, x, y, max_tol: float, mae_tol: float, blur: float = 0.0) -> Candidate:
+    """Candidate for an already normalised result curve (x in [0, 1], max(y) = 1).
+
+    Shared by the real evaluator and the learned models, so every environment applies exactly the
+    same metric. With blur > 0 the configured metric is computed on blurred curves; the official
+    (unblurred) numbers are always kept in the raw_* fields.
+    """
+    raw = compare_normalized(target.x, target.y, x, y, max_tol, mae_tol)
+    if blur > 0:
+        x, y = smooth(x, y, blur)
+        tx, ty = target.curve(blur)
+        m = compare_normalized(tx, ty, x, y, max_tol, mae_tol)
+    else:
+        m = raw
+    return Candidate(True, m["max_error"], m["mae"], m["peak_progress"], m["passed"], x, y,
+                     raw_max_error=raw["max_error"], raw_mae=raw["mae"], raw_passed=raw["passed"])
+
+
 class Evaluator:
     def __init__(self, sim, max_tol: float = MAX_ERROR_TOL, mae_tol: float = MAE_TOL,
                  cache_size: int = 20000, blur: float = 0.0):
@@ -67,15 +85,7 @@ class Evaluator:
         if not res.valid:
             return Candidate(False, reason=res.reason)
         x, y = normalize(res.t, res.f)
-        raw = compare_normalized(target.x, target.y, x, y, self.max_tol, self.mae_tol)
-        if self.blur > 0:
-            x, y = smooth(x, y, self.blur)
-            tx, ty = target.curve(self.blur)
-            m = compare_normalized(tx, ty, x, y, self.max_tol, self.mae_tol)
-        else:
-            m = raw
-        return Candidate(True, m["max_error"], m["mae"], m["peak_progress"], m["passed"], x, y,
-                         raw_max_error=raw["max_error"], raw_mae=raw["mae"], raw_passed=raw["passed"])
+        return score_curve(target, x, y, self.max_tol, self.mae_tol, self.blur)
 
 
 class FakeSim:

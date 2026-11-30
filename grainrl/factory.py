@@ -24,10 +24,9 @@ def build_evaluator(cfg: dict) -> tuple[Evaluator, BatesSpace]:
     return Evaluator(build_sim(cfg, space), blur=float(cfg.get("blur", 0.0))), space
 
 
-def make_env(cfg: dict, rank: int = 0, split: str = "train", fixed_target=None, seed_offset: int = 0):
-    from .env import EnvConfig, GrainEditEnv
+def build_sampler(cfg: dict, space):
+    """Target sampler for the run's library, with the guard against a library built for another design space."""
     from .targets import TargetSampler
-    ev, space = build_evaluator(cfg)
     sampler = TargetSampler(cfg["library"], tuple(cfg.get("level_weights", (0.5, 0.3, 0.2))),
                             seed=int(cfg.get("split_seed", 0)))
     lib_family = str(sampler.meta.get("space", {}).get("family", space.family)).lower().split()[0]  # "BATES stack" (old) -> "bates"
@@ -35,6 +34,13 @@ def make_env(cfg: dict, rank: int = 0, split: str = "train", fixed_target=None, 
         raise ValueError(f"target library {cfg['library']} was built for another design space "
                          f"({lib_family}, {sampler.params.shape[1]} variables); "
                          f"this run uses {space.family} with {space.n_params}")
+    return sampler
+
+
+def make_env(cfg: dict, rank: int = 0, split: str = "train", fixed_target=None, seed_offset: int = 0):
+    from .env import EnvConfig, GrainEditEnv
+    ev, space = build_evaluator(cfg)
+    sampler = build_sampler(cfg, space)
     ecfg = EnvConfig(**{**cfg.get("env", {}), "split": split})
     env = GrainEditEnv(ev, space, sampler, ecfg, fixed_target=fixed_target)
     env.reset(seed=int(cfg.get("seed", 0)) * 1000 + rank + seed_offset)

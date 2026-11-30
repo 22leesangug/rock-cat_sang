@@ -104,3 +104,18 @@ def reference_search(ev: Evaluator, space: BatesSpace, target: Target, budget: i
                 break
             p, c = best[2], best[3]
     return _finish(cands, ps)
+
+
+def evaluate_designs(ev: Evaluator, target: Target, designs: list) -> dict:
+    """Real-simulator evaluation of a fixed list of designs; the best one is returned (same rank order)."""
+    cands = [ev.evaluate(target, p) for p in designs]
+    return _finish(cands, [np.asarray(p) for p in designs])
+
+
+def surrogate_screen(ev: Evaluator, space, target: Target, budget: int, rng: np.random.Generator,
+                     surrogate, n_screen: int = 20000) -> dict:
+    """Rank n_screen random designs by the surrogate, then verify `budget` of them with the real simulator
+    (first = common start design, like every other baseline). Real-simulator budget is the same as the others."""
+    from .learned.screen import screen_designs
+    top = screen_designs(surrogate, space, target, n_screen, budget - 1, rng, ev.max_tol, ev.mae_tol)
+    return evaluate_designs(ev, target, [space.center()] + list(top))

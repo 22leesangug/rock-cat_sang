@@ -61,6 +61,13 @@ class GrainEditEnv(gym.Env):
                  1.0 - self.steps / self.cfg.max_edits, float(self.last_invalid), float(self.cur.passed)]
         return np.concatenate([tgt, cur, self.p, extra]).astype(np.float32)
 
+    # Hooks: learned environments (grainrl.learned.envs) replace the simulator calls here.
+    def _evaluate_initial(self) -> Candidate:
+        return self.ev.evaluate(self.target, self.p)
+
+    def _evaluate_edit(self, cand_p: np.ndarray, action: int) -> Candidate:
+        return self.ev.evaluate(self.target, cand_p)
+
     def _best_cand(self) -> tuple[int, Candidate]:
         i = min(range(len(self.cands)), key=lambda k: rank_key(self.cands[k], k))
         return i, self.cands[i]
@@ -80,7 +87,7 @@ class GrainEditEnv(gym.Env):
         self.steps = 0
         self.n_invalid = 0
         self.last_invalid = False
-        self.cur = self.ev.evaluate(self.target, self.p)
+        self.cur = self._evaluate_initial()
         if not self.cur.valid:
             raise RuntimeError(f"initial design invalid: {self.cur.reason}")
         self.cands = [self.cur]
@@ -96,7 +103,7 @@ class GrainEditEnv(gym.Env):
         action = int(action)
         cand_p = self.space.apply_action(self.p, action, self.cfg.steps)
         self.steps += 1
-        cand = self.ev.evaluate(self.target, cand_p)
+        cand = self._evaluate_edit(cand_p, action)
         reward = 0.0
         if cand.valid:
             self.p, self.cur, self.last_invalid = cand_p, cand, False

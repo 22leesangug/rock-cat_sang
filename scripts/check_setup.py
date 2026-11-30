@@ -179,6 +179,43 @@ def stage_eval(run: Path) -> bool:
     return True
 
 
+def stage_learned(a, lib: Path, tmp: Path) -> bool:
+    """Tiny end-to-end pass through the learned-model pipeline (torch training included). Not results."""
+    t0 = time.time()
+    data, sdir, wdir = tmp / "data.npz", tmp / "surr", tmp / "wm"
+    steps = [
+        ("collect data", "collect_data.py", ["--source-root", a.source_root, "--fixture", a.fixture, "--n-designs", "300",
+                                             "--n-trajectories", "20", "--walk-length", "10", "--workers", "2",
+                                             "--library", str(lib), "--out", str(data), *family_args(a)]),
+        ("train surrogate (torch)", "train_surrogate.py", ["--data", str(data), "--out", str(sdir), "--epochs", "3"]),
+        ("train world model (torch)", "train_worldmodel.py", ["--data", str(data), "--out", str(wdir), "--epochs", "3",
+                                                              "--surrogate", str(sdir)]),
+    ]
+    for name, script, args in steps:
+        p = run_script(script, args)
+        if p.returncode != 0:
+            fail("learned: " + name, (p.stderr or p.stdout)[-900:])
+            return False
+    for kind, model in (("surrogate", sdir), ("worldmodel", wdir)):
+        sub = tmp / f"ppo-{kind}"
+        p = run_script("train_ppo.py", ["--source-root", a.source_root, "--fixture", a.fixture, "--library", str(lib),
+                                        "--n-envs", "2", "--total-steps", "512", "--eval-every", "256", "--n-val", "2",
+                                        "--max-edits", "10", "--out-dir", str(sub), "--train-env", kind,
+                                        "--model", str(model), *family_args(a)])
+        runs = sorted(sub.glob("ppo-*")) if sub.exists() else []
+        if p.returncode != 0 or not runs or not (runs[-1] / "best.zip").exists():
+            fail(f"learned: PPO in {kind} env", (p.stderr or p.stdout)[-900:])
+            return False
+        last = runs[-1]
+    p = run_script("evaluate.py", ["--run-dir", str(last), "--which", "best", "--n-test", "2", "--workers", "2",
+                                   "--n-examples", "2", "--surrogate", str(sdir)])
+    if p.returncode != 0:
+        fail("learned: evaluation with screening baseline", (p.stderr or p.stdout)[-900:])
+        return False
+    report("PASS", "learned models", f"{time.time() - t0:.0f} s: data, surrogate, world model, PPO in both, screening baseline")
+    return True
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source-root", default="vendor/openMotor")
@@ -186,6 +223,7 @@ def main() -> int:
     ap.add_argument("--family", choices=["bates", "finocyl"], default="bates")
     ap.add_argument("--n-grains", type=int, default=None)
     ap.add_argument("--map-dim", type=int, default=None, help="override openMotor mapDim (FMM grains only)")
+    ap.add_argument("--with-learned", action="store_true", help="also run the surrogate / world-model pipeline (needs torch)")
     a = ap.parse_args()
     a.fixture = a.fixture or str(Path(a.source_root) / "test/data/regression/simple/motor.ric")
     if not Path(a.fixture).is_file():
@@ -203,6 +241,8 @@ def main() -> int:
             return 1
         run = stage_training(a, lib, tmp)
         if run is None or not stage_eval(run):
+            return 1
+        if a.with_learned and not stage_learned(a, lib, tmp):
             return 1
     print("\nAll checks passed. These tiny runs are NOT results; start the real run with train-grain.cmd.")
     return 0

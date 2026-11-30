@@ -27,19 +27,25 @@ from grainrl.rollout import run_episode  # noqa: E402
 from grainrl.targets import LEVELS  # noqa: E402
 
 METHODS = {"random_edit": baselines.random_edit, "random_search": baselines.random_search,
-           "evolution": baselines.evolution_search, "reference": baselines.reference_search}
-_EV = _SPACE = None
+           "evolution": baselines.evolution_search, "reference": baselines.reference_search,
+           "surrogate_screen": baselines.surrogate_screen}
+_EV = _SPACE = _SURR = None
 
 
-def _init(cfg):
-    global _EV, _SPACE
+def _init(cfg, surrogate_path=None):
+    global _EV, _SPACE, _SURR
     _EV, _SPACE = build_evaluator(cfg)
+    if surrogate_path:
+        from grainrl.learned.models import load_model
+        _SURR = load_model(surrogate_path)
 
 
 def _job(args):
     method, target, budget, seed, steps = args
     rng = np.random.default_rng(seed)
     kw = {"steps": steps} if method in ("random_edit", "reference") else {}
+    if method == "surrogate_screen":
+        kw = {"surrogate": _SURR}
     out = METHODS[method](_EV, _SPACE, target, budget, rng, **kw)
     out.update(target_id=target.tid, level=target.level, method=method)
     return out
@@ -103,6 +109,8 @@ def main():
     ap.add_argument("--methods", default="random_edit,random_search,evolution")
     ap.add_argument("--reference-budget", type=int, default=0, help="0 = skip the reachability reference")
     ap.add_argument("--n-examples", type=int, default=4)
+    ap.add_argument("--surrogate", default=None,
+                    help="trained surrogate folder; adds the 'surrogate_screen' baseline (same real-simulator budget)")
     a = ap.parse_args()
 
     run = Path(a.run_dir)
@@ -129,17 +137,21 @@ def main():
         print("done", name, lv, flush=True)
 
     methods = [m for m in a.methods.split(",") if m]
+    if a.surrogate and "surrogate_screen" not in methods:
+        methods.append("surrogate_screen")
+    if "surrogate_screen" in methods and not a.surrogate:
+        raise SystemExit("surrogate_screen needs --surrogate <folder>")
     jobs = [(m, t, budget, 1000 + k, steps) for m in methods for lv in LEVELS
             for k, t in enumerate(targets[lv])]
     if a.reference_budget > 0:
         jobs += [("reference", t, a.reference_budget, 5000 + k, steps) for lv in LEVELS
                  for k, t in enumerate(targets[lv])]
     if jobs:
-        with mp.Pool(a.workers, initializer=_init, initargs=(cfg,)) as pool:
+        with mp.Pool(a.workers, initializer=_init, initargs=(cfg, a.surrogate)) as pool:
             rows += pool.map(_job, jobs, chunksize=2)
 
     add_reference_gap(rows)
-    summary = {"run_dir": str(run), "checkpoint": a.which, "budget_evaluations": budget,
+    summary = {"run_dir": str(run), "checkpoint": a.which, "surrogate": a.surrogate, "budget_evaluations": budget,
                "blur": cfg["blur"], "tolerances": {"max_error": MAX_ERROR_TOL, "mae": MAE_TOL},
                # everything that must be identical before success rates of two runs may be averaged
                "comparability": {

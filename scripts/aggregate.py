@@ -2,10 +2,17 @@
 
     python scripts/aggregate.py --which best results/ppo-*-s0 results/ppo-*-s1 results/ppo-*-s2 --out results/summary.md
 
-Reads <run>/eval-<which>/summary.json written by scripts/evaluate.py. Baselines use fixed seeds
-and the same test targets in every run, so their numbers are identical across runs; only the
-PPO rows are expected to vary with the training seed. Test targets are identical across runs only
-if --split-seed is the same.
+Reads <run>/eval-<which>/summary.json written by scripts/evaluate.py. Rules the script enforces:
+  * the same run given twice (also as `a` and `./a`, or through a symlink) is an error, never averaged twice
+  * runs whose evaluation settings differ (budget, tolerances, blur, test targets ...) are not averaged
+    unless --allow-mismatch is given (the table then carries a warning)
+  * every cell shows how many runs had a defined value: no suffix = all runs, "(1/3)" = only 1 of 3
+If runs were trained in different environments (real simulator / surrogate / world model, recorded as
+`train_env` in config.json) the PPO rows are labelled ppo[real], ppo[surrogate], ppo[worldmodel].
+
+Baselines use fixed seeds and the same test targets in every run, so their numbers are identical across
+runs; only the PPO rows are expected to vary with the training seed. Test targets are identical across
+runs only if --split-seed and the target library are the same.
 """
 from __future__ import annotations
 
@@ -21,6 +28,22 @@ COLUMNS = [("pass_rate_official", "pass rate (official)", "{:.3f}"),
            ("mean_final_max_error", "max error (configured)", "{:.3f}"),
            ("mean_reduction_max_error", "error reduction vs start", "{:.3f}"),
            ("mean_gap_closed", "gap to reference closed", "{:.3f}")]
+
+
+def find_duplicates(runs: list[Path], summaries: list[dict]) -> list[str]:
+    """The same evaluated run reached through different spellings of its path."""
+    problems = []
+    for i in range(len(runs)):
+        for j in range(i + 1, len(runs)):
+            same_dir = runs[i].resolve() == runs[j].resolve()
+            ri, rj = summaries[i].get("run_dir"), summaries[j].get("run_dir")
+            same_recorded = bool(ri) and ri == rj and not same_dir
+            if same_dir:
+                problems.append(f"{runs[i]} and {runs[j]} are the same folder ({runs[i].resolve()})")
+            elif same_recorded:
+                problems.append(f"{runs[i]} and {runs[j]} were evaluated from the same run folder ({ri}); "
+                                "one is a copy of the other")
+    return problems
 
 
 def check_comparable(summaries: list[dict], names: list[str]) -> list[str]:
@@ -41,6 +64,43 @@ def check_comparable(summaries: list[dict], names: list[str]) -> list[str]:
     return problems
 
 
+def train_env_of(run: Path) -> str:
+    f = run / "config.json"
+    if not f.exists():
+        return "real"
+    return json.loads(f.read_text(encoding="utf-8")).get("config", {}).get("train_env", "real")
+
+
+def relabel(summaries: list[dict], runs: list[Path]) -> list[dict]:
+    """ppo -> ppo[<train_env>] when the runs were trained in different environments."""
+    envs = [train_env_of(r) for r in runs]
+    if len(set(envs)) <= 1:
+        return summaries
+    out = []
+    for s, te in zip(summaries, envs):
+        levels = {lv: {(f"ppo[{te}]" if m == "ppo" else m): v for m, v in ms.items()} for lv, ms in s["levels"].items()}
+        out.append({**s, "levels": levels})
+    return out
+
+
+def cell(rows: list[dict], key: str, fmt: str, extra: str = "") -> str:
+    v = [r[key] for r in rows if r.get(key) is not None]
+    n, total = len(v), len(rows)
+    if not v:
+        return f"n/a (0/{total})"
+    text = f"{fmt.format(np.mean(v))} [{fmt.format(min(v))} - {fmt.format(max(v))}]"
+    if n < total:
+        text += f" ({n}/{total})"
+    return text + extra
+
+
+def gap_extra(rows: list[dict]) -> str:
+    """How many individual targets back the gap number (it is undefined where the reference found no improvement)."""
+    defined = sum(r.get("n_gap_defined", 0) for r in rows)
+    total = sum(r.get("n_targets", 0) for r in rows)
+    return f" [targets {defined}/{total}]" if total and defined < total else ""
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("runs", nargs="+")
@@ -50,20 +110,26 @@ def main(argv=None) -> int:
                     help="average runs even though their evaluation settings differ (a warning is printed in the table)")
     a = ap.parse_args(argv)
 
+    runs = [Path(r) for r in a.runs]
     summaries = []
-    for r in a.runs:
-        f = Path(r) / f"eval-{a.which}" / "summary.json"
+    for r in runs:
+        f = r / f"eval-{a.which}" / "summary.json"
         if not f.exists():
             raise SystemExit(f"missing {f}; run scripts/evaluate.py first")
         summaries.append(json.loads(f.read_text(encoding="utf-8")))
 
-    problems = check_comparable(summaries, [Path(r).name for r in a.runs])
+    dup = find_duplicates(runs, summaries)
+    if dup:
+        raise SystemExit("The same run was given more than once, nothing was averaged:\n  " + "\n  ".join(dup))
+    problems = check_comparable(summaries, [r.name for r in runs])
     if problems and not a.allow_mismatch:
         raise SystemExit("These runs are not comparable, nothing was averaged:\n  " + "\n  ".join(problems) +
                          "\nRe-run evaluate.py with identical settings (same --n-test, --reference-budget, --split-seed, "
                          "library, max_edits), or pass --allow-mismatch to see the table anyway.")
+    summaries = relabel(summaries, runs)
     c0 = summaries[0]["comparability"]
-    lines = [f"Runs: {len(summaries)} (checkpoint: {a.which}); cells are mean [min - max] over runs.", ""]
+    lines = [f"Runs: {len(summaries)} (checkpoint: {a.which}); cells are mean [min - max] over runs. "
+             "A suffix (n/N) means only n of N runs had a defined value; no suffix = all runs.", ""]
     if problems:
         lines += ["**WARNING: runs differ in evaluation settings, so these averages mix different problems:**"] + \
                  [f"- {p}" for p in problems] + [""]
@@ -79,10 +145,8 @@ def main(argv=None) -> int:
                   "|---|---:|" + "---:|" * len(COLUMNS)]
         for m in methods:
             rows = [s["levels"][lv][m] for s in summaries if m in s["levels"].get(lv, {})]
-            cells = []
-            for key, _, fmt in COLUMNS:
-                v = [r[key] for r in rows if r.get(key) is not None]
-                cells.append("n/a" if not v else f"{fmt.format(np.mean(v))} [{fmt.format(min(v))} - {fmt.format(max(v))}]")
+            cells = [cell(rows, key, fmt, gap_extra(rows) if key == "mean_gap_closed" else "")
+                     for key, _, fmt in COLUMNS]
             lines.append(f"| {m} | {len(rows)} | " + " | ".join(cells) + " |")
         lines.append("")
     text = "\n".join(lines)

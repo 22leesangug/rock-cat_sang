@@ -18,7 +18,7 @@ COMP = {"family": "bates", "n_grains": 4, "rules_version": "bates-v1", "map_dim"
         "test_targets_sha256": "a" * 64}
 
 
-def fake_run(tmp_path, name, pass_rate, comp=None, legacy=False):
+def fake_run(tmp_path, name, pass_rate, comp=None, legacy=False, gap=0.5, train_env=None):
     d = tmp_path / name
     (d / "eval-best").mkdir(parents=True)
     with (d / "train_log.csv").open("w", newline="") as fh:
@@ -32,8 +32,11 @@ def fake_run(tmp_path, name, pass_rate, comp=None, legacy=False):
         for i in range(4):
             w.writerow([i * 1000, 0.9 - i * 0.1, 0.3 - i * 0.05, 0.0, 1.0])
     stat = {"pass_rate_official": pass_rate, "mean_official_max_error": 0.4, "mean_official_mae": 0.1,
-            "mean_final_max_error": 0.3}
-    summary = {"levels": {lv: {"ppo": stat, "random_search": dict(stat, pass_rate_official=0.0)}
+            "mean_final_max_error": 0.3, "mean_reduction_max_error": 0.5, "mean_gap_closed": gap,
+            "n_targets": 64, "n_gap_defined": 64 if gap is not None else 0}
+    if train_env:
+        (d / "config.json").write_text(json.dumps({"config": {"train_env": train_env}}))
+    summary = {"run_dir": str(d), "levels": {lv: {"ppo": stat, "random_search": dict(stat, pass_rate_official=0.0)}
                           for lv in ["L1", "L2", "L3"]}}
     if not legacy:
         summary["comparability"] = dict(COMP, **(comp or {}))
@@ -134,3 +137,42 @@ def test_targets_digest_detects_a_different_test_set():
         return {lv: [random_target(rng, tid=f"{lv}-{k}") for k in range(3)] for lv in ["L1", "L2", "L3"]}
     assert mod.targets_digest(make(1)) == mod.targets_digest(make(1))
     assert mod.targets_digest(make(1)) != mod.targets_digest(make(2))
+
+
+def test_aggregate_rejects_the_same_run_under_different_spellings(tmp_path, monkeypatch):
+    import os
+    a = fake_run(tmp_path, "a", 0.1)
+    b = fake_run(tmp_path, "b", 0.3)
+    monkeypatch.chdir(tmp_path)
+    for dup in ("./a", str(a), "b/../a"):
+        p = run("aggregate.py", "a", dup, b)
+        assert p.returncode != 0 and "same" in (p.stderr + p.stdout), dup
+    link = tmp_path / "link"
+    os.symlink(a, link)
+    assert run("aggregate.py", a, link).returncode != 0
+    import shutil
+    shutil.copytree(a, tmp_path / "copy_of_a")                       # a copy still records the original run_dir
+    p = run("aggregate.py", a, tmp_path / "copy_of_a")
+    assert p.returncode != 0 and "copy" in (p.stderr + p.stdout)
+    assert run("aggregate.py", a, b).returncode == 0
+
+
+def test_aggregate_shows_how_many_runs_back_each_cell(tmp_path):
+    runs = [fake_run(tmp_path, "r0", 0.1, gap=0.4), fake_run(tmp_path, "r1", 0.2, gap=None),
+            fake_run(tmp_path, "r2", 0.3, gap=None)]
+    p = run("aggregate.py", *runs)
+    assert p.returncode == 0, p.stderr
+    row = next(l for l in p.stdout.splitlines() if l.startswith("| ppo |"))
+    assert "0.400 [0.400 - 0.400] (1/3) [targets 64/192]" in row     # gap defined in 1 of 3 runs
+    assert "0.200 [0.100 - 0.300]" in row and "(3/3)" not in row      # full columns carry no suffix
+    all_missing = [fake_run(tmp_path, f"m{i}", 0.1, gap=None) for i in range(2)]
+    assert "n/a (0/2)" in run("aggregate.py", *all_missing).stdout
+
+
+def test_aggregate_labels_ppo_by_training_environment(tmp_path):
+    a = fake_run(tmp_path, "real0", 0.1, train_env="real")
+    b = fake_run(tmp_path, "sur0", 0.3, train_env="surrogate")
+    out = run("aggregate.py", a, b).stdout
+    assert "| ppo[real] |" in out and "| ppo[surrogate] |" in out and "| random_search | 2 |" in out
+    same = run("aggregate.py", a, fake_run(tmp_path, "real1", 0.2, train_env="real")).stdout
+    assert "| ppo |" in same and "ppo[" not in same
