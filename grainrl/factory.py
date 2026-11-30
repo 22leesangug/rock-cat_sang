@@ -30,10 +30,10 @@ def make_env(cfg: dict, rank: int = 0, split: str = "train", fixed_target=None, 
     ev, space = build_evaluator(cfg)
     sampler = TargetSampler(cfg["library"], tuple(cfg.get("level_weights", (0.5, 0.3, 0.2))),
                             seed=int(cfg.get("split_seed", 0)))
-    if sampler.params.shape[1] != space.n_params or \
-            sampler.meta.get("space", {}).get("family", space.family) != space.family:
+    lib_family = str(sampler.meta.get("space", {}).get("family", space.family)).lower().split()[0]  # "BATES stack" (old) -> "bates"
+    if sampler.params.shape[1] != space.n_params or lib_family != space.family:
         raise ValueError(f"target library {cfg['library']} was built for another design space "
-                         f"({sampler.meta.get('space', {}).get('family')}, {sampler.params.shape[1]} variables); "
+                         f"({lib_family}, {sampler.params.shape[1]} variables); "
                          f"this run uses {space.family} with {space.n_params}")
     ecfg = EnvConfig(**{**cfg.get("env", {}), "split": split})
     env = GrainEditEnv(ev, space, sampler, ecfg, fixed_target=fixed_target)

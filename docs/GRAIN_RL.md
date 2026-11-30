@@ -57,6 +57,19 @@
 .\.venv\Scripts\python.exe scripts\aggregate.py --which best results\ppo-*-s0 results\ppo-*-s1 results\ppo-*-s2 --out results\summary.md
 ```
 
+### 내가 정한 목표 곡선으로 설계 얻기
+
+학습된 정책에 목표 곡선 CSV(헤더 `time,value`, 시간·추력 단위는 아무거나) 하나를 주면, 정책이 공통 시작 설계에서 형상을 한 단계씩 고치고 매 단계 실제 openMotor 결과를 되먹임받아
+최종 설계를 돌려준다(시뮬레이션 최대 41회, 사람 개입 없음). 프로젝트 루트에서 실행한다.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\design_for_target.py --run-dir results\ppo-<...> --target-csv my_target.csv --which best
+```
+
+결과 `results/ppo-<...>/design-my_target/`: `design.json`(설계 변수, openMotor 그레인 사전, 공식·설정 기준 오차), `result.csv`(그 설계의 추력 곡선),
+`comparison.png`. 출력 마지막 줄의 `compare_csv.py` 명령으로 공식 수치를 따로 재현할 수 있다. 학습 때 보지 못한 모양의 곡선은 분포 밖이므로,
+결과는 "이 설계 공간과 이 정책이 어디까지 가까워지는가"를 보여 줄 뿐 그 곡선이 도달 가능하다는 뜻이 아니다.
+
 ### 개별 명령 (필요할 때만)
 
 ```powershell

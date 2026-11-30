@@ -129,3 +129,52 @@ def test_make_space_rejects_unknown_family_and_factory_checks_library(library):
         make_env({**cfg, "n_grains": 4})                         # 8 variables vs 6 in the library
     with pytest.raises(ValueError, match="fake simulator"):
         make_env({**cfg, "family": "finocyl", "n_grains": 3})
+
+
+def test_library_family_label_from_older_versions_is_accepted(library, tmp_path):
+    """Libraries written before the family label was lower-cased ('BATES stack') must still load."""
+    import json
+    from grainrl.factory import make_env
+    z = dict(np.load(library, allow_pickle=False))
+    meta = json.loads(str(z["meta"]))
+    meta["space"] = {"family": "BATES stack"}
+    z["meta"] = json.dumps(meta)
+    old = tmp_path / "old_lib.npz"
+    np.savez_compressed(old, **z)
+    cfg = {"sim": "fake", "library": str(old), "family": "bates", "n_grains": 3, "seed": 0}
+    assert make_env(cfg).space.n_params == 6
+
+
+def test_design_for_target_script_matches_compare_csv(library, tmp_path):
+    """Custom target in odd units -> design.json + result.csv, and the reported errors equal compare_csv's."""
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+    from grainrl.curves import compare_curves, read_csv_curve
+    run = tmp_path / "run"
+    run.mkdir()
+    cfg = {"sim": "fake", "library": str(library), "family": "bates", "n_grains": 3, "seed": 0, "blur": 0.0,
+           "env": {"max_edits": 8}}
+    (run / "config.json").write_text(json.dumps({"config": cfg}))
+    tgt = tmp_path / "my target.csv"
+    tt = np.linspace(0, 3.7, 40)
+    tgt.write_text("time,value\n" + "\n".join(f"{a},{b}" for a, b in zip(tt, 850 * (1.2 - 0.3 * tt / 3.7))))
+    root = Path(__file__).resolve().parents[1]
+    p = subprocess.run([sys.executable, str(root / "scripts" / "design_for_target.py"), "--run-dir", str(run),
+                        "--target-csv", str(tgt), "--which", "random"], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    out = run / "design-my target"
+    d = json.loads((out / "design.json").read_text())
+    assert d["family"] == "bates" and d["simulations_used"] <= 9 and len(d["openmotor_grains"]) == 3
+    tt_, tv_ = read_csv_curve(tgt)
+    rt_, rv_ = read_csv_curve(out / "result.csv")
+    again = compare_curves(tt_, tv_, rt_, rv_)
+    assert again["max_error"] == pytest.approx(d["official"]["max_error"])
+    assert again["mae"] == pytest.approx(d["official"]["mae"])
+    assert (out / "comparison.png").stat().st_size > 1000
+    bad = tmp_path / "bad.csv"
+    bad.write_text("t,v\n0,1\n")
+    q = subprocess.run([sys.executable, str(root / "scripts" / "design_for_target.py"), "--run-dir", str(run),
+                        "--target-csv", str(bad), "--which", "random"], capture_output=True, text=True)
+    assert q.returncode == 2
