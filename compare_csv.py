@@ -23,11 +23,11 @@ def main(argv=None) -> int:
     try:
         tt, tv = read_csv_curve(args.target)
         rt, rv = read_csv_curve(args.result)
+        out = compare_curves(tt, tv, rt, rv, args.max_error_tol, args.mae_tol)
     except (OSError, ValueError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2
-    out = compare_curves(tt, tv, rt, rv, args.max_error_tol, args.mae_tol)
-    print(json.dumps(out, indent=2))
+    print(json.dumps(out, indent=2, allow_nan=False))
     return 0
 
 

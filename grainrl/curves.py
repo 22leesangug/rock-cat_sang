@@ -33,7 +33,7 @@ def validate_curve(time, value, name: str = "curve") -> tuple[np.ndarray, np.nda
         raise ValueError(f"{name}: at least two samples are required")
     if not (np.all(np.isfinite(t)) and np.all(np.isfinite(v))):
         raise ValueError(f"{name}: values must be finite")
-    if np.any(np.diff(t) <= 0):
+    if np.any(t[1:] <= t[:-1]):
         raise ValueError(f"{name}: time must be strictly increasing")
     if np.any(v < 0):
         raise ValueError(f"{name}: values must be non-negative")
@@ -45,11 +45,15 @@ def validate_curve(time, value, name: str = "curve") -> tuple[np.ndarray, np.nda
 def normalize(time, value) -> tuple[np.ndarray, np.ndarray]:
     """Progress in [0, 1] and height divided by the curve's own maximum."""
     t, v = validate_curve(time, value)
+    if not math.isfinite(float(t[-1]) - float(t[0])):
+        t = t * 0.5  # preserve relative times when the full span exceeds float64
     return (t - t[0]) / (t[-1] - t[0]), v / v.max()
 
 
 def compare_normalized(xa, ya, xb, yb, max_tol=MAX_ERROR_TOL, mae_tol=MAE_TOL) -> dict:
     """Metrics for two curves that are already normalised."""
+    if not all(math.isfinite(v) and v >= 0 for v in (max_tol, mae_tol)):
+        raise ValueError("error tolerances must be finite and non-negative")
     grid = np.union1d(xa, xb)
     d = np.interp(grid, xa, ya) - np.interp(grid, xb, yb)
     ad = np.abs(d)
