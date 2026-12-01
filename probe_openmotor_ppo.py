@@ -22,8 +22,7 @@ import numpy as np
 import torch
 
 from benchmark_openmotor_fixed import get_engine, load_upstream_fixture, simulate_fixed, summary
-from benchmark_training import train_timed
-from world_model_poc import StepTimer
+from timing_utils import StepTimer, train_timed
 
 
 class FixedFixtureMotorEnv(gym.Env):

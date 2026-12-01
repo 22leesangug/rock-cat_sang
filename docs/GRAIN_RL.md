@@ -132,7 +132,7 @@ BATES 스택은 그레인이 차례로 소진될 때 계단 모양 곡선만 만
 
 ## 검증하지 못한 것 (솔직한 한계)
 
-- **기본 파이프라인(`train-grain.cmd`)은 실제 openMotor를 직접 호출하며 학습한다.** 대리모델·월드모델 경로는 별도로 구현돼 있다(`docs/LEARNED_MODELS.md`, `train-grain-learned.cmd`); 단 torch 부분은 샌드박스에서 실행 검증하지 못했다. 저장소의 `world_model_poc.py`·`benchmark_training.py`는 Pendulum-v1 전용이다.
+- **기본 파이프라인(`train-grain.cmd`)은 실제 openMotor를 직접 호출하며 학습한다.** 대리모델·월드모델 경로는 별도로 구현돼 있다(`docs/LEARNED_MODELS.md`, `train-grain-learned.cmd`); 단 torch 부분은 샌드박스에서 실행 검증하지 못했다.
   README에도 "실제 openMotor에 연결된 월드모델은 아니다"라고 적혀 있다. 월드모델이 도움이 되는지는 현재 코드로 입증할 수 없다. 슬릿형처럼 시뮬레이션이 느린 구간에서 추가할 후보이며, 필요하면 같은 평가 조건(예산, 테스트 목표)으로 비교한다.
 
 - **실제 PPO 학습은 한 번도 실행하지 못했다.** 작성 환경에 torch·stable-baselines3·gymnasium이 없다. 우리 스크립트의 로직(로그 기록, 체크포인트 저장, 모델 불러오기 평가, 그래프)은 SB3 인터페이스를 흉내 낸 임시 스텁으로 끝까지 돌려 확인했지만, **실제 SB3·gymnasium과의 호환은 `check-grain.cmd`가 로컬에서 처음 확인한다.** 하이퍼파라미터(`n_steps`, `ent_coef`, 신경망 크기, 보상 규모)는 조정되지 않은 초기값이다.

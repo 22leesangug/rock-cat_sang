@@ -1,4 +1,4 @@
-name: world-model-poc checks
+name: Project checks
 
 on:
   push:
@@ -19,13 +19,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Syntax check
-        run: python -m compileall -q world_model_poc.py benchmark_training.py transport_benchmark.py benchmark_external.py benchmark_openmotor_fixed.py probe_openmotor_ppo.py estimate_capacity.py compare_csv.py grainrl scripts tests
+        run: python -m compileall -q timing_utils.py transport_benchmark.py benchmark_external.py benchmark_openmotor_fixed.py probe_openmotor_ppo.py compare_csv.py grainrl scripts tests
       - name: Interface + timing tests
         run: python -m pytest -q -rs   # -rs lists skipped tests (the real-openMotor ones run in the other job)
-      - name: Minimal full training run
-        run: python world_model_poc.py --collect-steps 100 --model-epochs 1 --ppo-steps 128 --eval-episodes 1 --out results/ci
-      - name: End-to-end timing (no added delay)
-        run: python benchmark_training.py --collect-steps 200 --model-epochs 2 --ppo-steps 256 --eval-episodes 2 --repeats 2 --ipc-roundtrips 50 --out results/ci_timing
       - name: Fixed callable / subprocess benchmark sanity check
         run: |
           python benchmark_external.py callable --function time:time_ns --repeats 50 --out results/callable.json
@@ -41,8 +37,6 @@ jobs:
         with:
           name: rock-cat-timing-reports
           path: |
-            results/ci/benchmark.json
-            results/ci_timing/timing_report.json
             results/callable.json
             results/subprocess.json
             results/transport_3.json
