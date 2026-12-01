@@ -24,6 +24,7 @@ python -m pytest -q tests/test_grainrl_curves.py tests/test_report_inputs.py tes
 
 | 문서 | 내용 |
 | --- | --- |
+| [팀 회의안](docs/TEAM_COMPARISON.md) | 기준 입력, 곡선 전처리, 평가 기준 및 결과 교환 형식 |
 | [환경과 평가 기준](docs/GRAIN_RL.md) | 프로젝트 구성과 실험 결과의 해석 |
 | [학습 모델](docs/LEARNED_MODELS.md) | 모델별 실험 기록과 검증 범위 |
 | [고정 입력 벤치마크](docs/FIXED_BENCHMARK.md) | 측정 환경 설정과 실행 방법 |
