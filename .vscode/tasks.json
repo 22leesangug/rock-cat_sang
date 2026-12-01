@@ -1,0 +1,21 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Curve checks (up to 1 hour)",
+            "type": "process",
+            "command": "C:/ProgramData/anaconda3/python.exe",
+            "args": ["-u", "scripts/check_curve_session.py"],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "PATH": "C:\\ProgramData\\anaconda3\\Library\\bin;C:\\ProgramData\\anaconda3\\Scripts;C:\\ProgramData\\anaconda3;${env:PATH}",
+                    "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+                    "MPLBACKEND": "Agg"
+                }
+            },
+            "presentation": {"reveal": "always", "panel": "dedicated"},
+            "problemMatcher": []
+        }
+    ]
+}
