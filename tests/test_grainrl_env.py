@@ -178,3 +178,22 @@ def test_design_for_target_script_matches_compare_csv(library, tmp_path):
     q = subprocess.run([sys.executable, str(root / "scripts" / "design_for_target.py"), "--run-dir", str(run),
                         "--target-csv", str(bad), "--which", "random"], capture_output=True, text=True)
     assert q.returncode == 2
+
+
+def test_ric_export_and_drawing_roundtrip(tmp_path):
+    from grainrl.draw import draw_design
+    from grainrl.grain_rules import FinocylSpace
+    from grainrl.ric_export import write_ric
+    import yaml
+    fixture = {"grains": [{"type": "BATES", "properties": {}}], "nozzle": {"throat": 0.01},
+               "propellant": {"name": "x", "density": 1700, "tabs": []},
+               "config": {"mapDim": 750, "igniterPressure": 1.0}}
+    for space in (BatesSpace(n_grains=3), FinocylSpace(n_grains=2)):
+        grains = space.decode(space.center())
+        ric = write_ric(tmp_path / f"{space.family}.ric", fixture, grains)
+        text = ric.read_text(encoding="utf-8")
+        assert "uilib.fileIO.fileTypes" in text and "igniterPressure" not in text
+        back = yaml.safe_load(yaml.serialize(next(v for k, v in yaml.compose(text).value if k.value == "data")))
+        assert back["grains"] == grains and back["nozzle"] == fixture["nozzle"]
+        draw_design(grains, tmp_path / f"{space.family}.png")
+        assert (tmp_path / f"{space.family}.png").stat().st_size > 5000
