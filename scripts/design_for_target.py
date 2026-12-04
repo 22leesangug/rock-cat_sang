@@ -12,6 +12,8 @@ Writes to <run-dir>/design-<csv name>/ :
   design.json            design variables, the decoded openMotor grains, official + configured errors
   result.csv             the simulated thrust curve of the best design (`time,value`, seconds / newtons)
   comparison.png         target vs result
+  grains.png             schematic of the designed grain stack (side section + end views)
+  design.ric             the motor as an openMotor file: File > Open in the openMotor GUI shows and simulates it
 and prints the compare_csv.py command that reproduces the official numbers from the two CSV files.
 
 The policy was trained on the target distribution of its run (L1/L2/L3). A custom curve that looks
@@ -93,6 +95,13 @@ def main(argv=None) -> int:
         "note": "simulation-only result; physical validity has not been checked",
     }, indent=2), encoding="utf-8")
 
+    from grainrl.draw import draw_design
+    from grainrl.om_sim import load_fixture_data
+    from grainrl.ric_export import write_ric
+    grains = space.decode(params)
+    draw_design(grains, out / "grains.png", f"design for {name}")
+    if cfg.get("fixture") and Path(cfg["fixture"]).exists():
+        write_ric(out / "design.ric", load_fixture_data(cfg["fixture"]), grains)
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
