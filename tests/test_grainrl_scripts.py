@@ -227,7 +227,9 @@ def test_small_evaluation_and_failed_reevaluation_keeps_previous_result(tmp_path
               "--methods", "no_such_method")
     assert bad.returncode != 0
     assert {f.name: f.read_bytes() for f in out.iterdir()} == before          # old complete result untouched
-    assert not list(d.glob(".eval-*"))                                         # no scratch folders left behind
+    # no scratch or backup folders left behind (the small .lock.sqlite file that guards against two
+    # simultaneous evaluations is expected to stay)
+    assert not [p for p in d.glob(".eval-*") if p.is_dir()]
 
 
 def test_plot_training_rejects_nonpositive_window(tmp_path):
