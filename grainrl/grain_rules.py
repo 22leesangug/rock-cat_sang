@@ -1,0 +1,228 @@
+"""Design spaces and validity rules for the grain families.
+
+A design is a vector p in [0, 1]^n_params. Outer diameter, nozzle, propellant and solver
+settings stay fixed (taken from the openMotor regression fixture), so only the geometry
+changes. Thrust curves are compared after normalisation, so absolute size does not enter
+the evaluation.
+
+Families
+  bates    stack of BATES grains; per grain a core diameter and a length         (stage 1)
+  finocyl  stack of finocyl (slotted) grains; per grain core diameter, fin length,
+           fin width and length, plus one shared fin count (3..8)                (stage 2)
+
+Two layers of rules:
+  1. pre-rules  (this file)  - cheap geometric limits, applied before a simulation
+  2. post-rules (om_sim.py)  - simulator errors / NaN / empty output after a simulation
+
+Dependent limits (fin length relative to the free web, fin width relative to the fin
+spacing) are built into the decoding, so every point of the unit cube is geometrically
+valid by construction; `violations` still re-checks them. Bump the rules version whenever
+a limit changes so results stay attributable.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+RULES_VERSION = "bates-v1"            # kept for older imports (BATES family)
+RULES_VERSIONS = {"bates": "bates-v1", "finocyl": "finocyl-v1"}
+FIXTURE_DIAMETER = 0.08305816611633224        # m, openMotor 'simple' fixture
+FIXTURE_LENGTH = 0.13970027940055882          # m, openMotor 'simple' fixture
+
+
+class SpaceBase:
+    """Shared edit mechanics for all families."""
+    family = ""
+    n_grains = 0
+    n_params = 0
+
+    @property
+    def rules_version(self) -> str:
+        return RULES_VERSIONS[self.family]
+
+    def n_actions(self, steps) -> int:
+        """0 = no change, then (variable, direction, step size) combinations."""
+        return 1 + 2 * self.n_params * len(steps)
+
+    def apply_action(self, p, action: int, steps) -> np.ndarray:
+        """Design after one edit; clipped to the design space and rounded onto a grid."""
+        q = np.array(p, dtype=float)
+        if action > 0:
+            k, up = divmod(int(action) - 1, 2)
+            var, s_idx = divmod(k, len(steps))
+            q[var] = np.clip(q[var] + (steps[s_idx] if up == 0 else -steps[s_idx]), 0.0, 1.0)
+            q = np.round(q, 9)
+        return q
+
+    def center(self) -> np.ndarray:
+        return np.full(self.n_params, 0.5)
+
+    def clip(self, p) -> np.ndarray:
+        return np.clip(np.asarray(p, dtype=float), 0.0, 1.0)
+
+    def sample(self, rng: np.random.Generator) -> np.ndarray:
+        return rng.random(self.n_params)
+
+    def _basic_violations(self, p) -> list[str] | None:
+        p = np.asarray(p, dtype=float)
+        if p.shape != (self.n_params,) or not np.all(np.isfinite(p)):
+            return ["design vector has wrong shape or non-finite entries"]
+        if np.any(p < 0.0) or np.any(p > 1.0):
+            return ["design variable outside [0, 1]"]
+        return None
+
+
+@dataclass(frozen=True)
+class BatesSpace(SpaceBase):
+    n_grains: int = 4
+    diameter: float = FIXTURE_DIAMETER
+    base_length: float = FIXTURE_LENGTH
+    core_min_frac: float = 0.25                  # core / diameter; keeps port/throat >= 2 for the fixture nozzle
+    core_max_frac: float = 0.80                  # leaves a web of >= 10 % of the diameter
+    length_min_frac: float = 0.5                 # grain length / base_length
+    length_max_frac: float = 1.5
+    family = "bates"
+
+    @property
+    def n_params(self) -> int:
+        return 2 * self.n_grains
+
+    def violations(self, p) -> list[str]:
+        """Pre-rules. Empty list means the design may be simulated."""
+        early = self._basic_violations(p)
+        if early:
+            return early
+        p = np.asarray(p, dtype=float)
+        out: list[str] = []
+        core = self._cores(p)
+        if np.any(core >= self.diameter):
+            out.append("core diameter must stay below grain diameter")
+        if np.any((self.diameter - core) / 2.0 < 0.05 * self.diameter):
+            out.append("web thinner than 5 % of the diameter")
+        return out
+
+    def _cores(self, p) -> np.ndarray:
+        c = self.core_min_frac + (self.core_max_frac - self.core_min_frac) * np.asarray(p)[: self.n_grains]
+        return c * self.diameter
+
+    def _lengths(self, p) -> np.ndarray:
+        f = self.length_min_frac + (self.length_max_frac - self.length_min_frac) * np.asarray(p)[self.n_grains:]
+        return f * self.base_length
+
+    def decode(self, p) -> list[dict]:
+        """openMotor grain dictionaries for a design vector."""
+        cores, lengths = self._cores(p), self._lengths(p)
+        return [
+            {"type": "BATES",
+             "properties": {"coreDiameter": float(c), "diameter": self.diameter,
+                            "inhibitedEnds": "Neither", "length": float(l)}}
+            for c, l in zip(cores, lengths)
+        ]
+
+    def describe(self) -> dict:
+        return {"rules_version": self.rules_version, "family": self.family, "n_grains": self.n_grains,
+                "diameter_m": self.diameter, "base_length_m": self.base_length,
+                "core_frac": [self.core_min_frac, self.core_max_frac],
+                "length_frac": [self.length_min_frac, self.length_max_frac]}
+
+
+@dataclass(frozen=True)
+class FinocylSpace(SpaceBase):
+    """Finocyl stack. Layout of p: [core x n | fin length x n | fin width x n | length x n | fin count]."""
+    n_grains: int = 2
+    diameter: float = FIXTURE_DIAMETER
+    base_length: float = FIXTURE_LENGTH
+    core_min_frac: float = 0.25                  # core / diameter (same lower bound as BATES: port/throat)
+    core_max_frac: float = 0.60                  # leaves (D - core) / 2 >= 0.2 D of radial room for fins and web
+    fin_len_min_frac: float = 0.10               # fin length / free radial room (D - core) / 2
+    fin_len_max_frac: float = 0.75               # so at least 25 % of that room stays as web: web >= 5 % of D
+    fin_wid_min_frac: float = 0.10               # fin width / min(fin spacing, 0.3 D)
+    fin_wid_max_frac: float = 0.70               # < 1, so neighbouring fins never touch
+    wid_cap_frac: float = 0.30
+    length_min_frac: float = 0.5
+    length_max_frac: float = 1.5
+    fins_min: int = 3
+    fins_max: int = 8
+    family = "finocyl"
+
+    @property
+    def n_params(self) -> int:
+        return 4 * self.n_grains + 1
+
+    # -- decoding ---------------------------------------------------------------------------
+    def num_fins(self, p) -> int:
+        x = float(np.asarray(p)[-1])
+        return int(self.fins_min + np.floor((self.fins_max - self.fins_min) * x + 0.5))
+
+    def _blocks(self, p):
+        p = np.asarray(p, dtype=float)
+        n = self.n_grains
+        return p[:n], p[n:2 * n], p[2 * n:3 * n], p[3 * n:4 * n]
+
+    def _cores(self, p) -> np.ndarray:
+        c, *_ = self._blocks(p)
+        return (self.core_min_frac + (self.core_max_frac - self.core_min_frac) * c) * self.diameter
+
+    def _fin_lengths(self, p) -> np.ndarray:
+        _, f, _, _ = self._blocks(p)
+        room = (self.diameter - self._cores(p)) / 2.0
+        return (self.fin_len_min_frac + (self.fin_len_max_frac - self.fin_len_min_frac) * f) * room
+
+    def _fin_widths(self, p) -> np.ndarray:
+        _, _, w, _ = self._blocks(p)
+        r = self._cores(p) / 2.0
+        spacing = 2.0 * (r + self._fin_lengths(p)) * np.tan(np.pi / self.num_fins(p))
+        cap = np.minimum(spacing, self.wid_cap_frac * self.diameter)
+        return (self.fin_wid_min_frac + (self.fin_wid_max_frac - self.fin_wid_min_frac) * w) * cap
+
+    def _lengths(self, p) -> np.ndarray:
+        _, _, _, l = self._blocks(p)
+        return (self.length_min_frac + (self.length_max_frac - self.length_min_frac) * l) * self.base_length
+
+    # -- rules ------------------------------------------------------------------------------
+    def violations(self, p) -> list[str]:
+        early = self._basic_violations(p)
+        if early:
+            return early
+        out: list[str] = []
+        core, fin_len, fin_wid = self._cores(p), self._fin_lengths(p), self._fin_widths(p)
+        web = (self.diameter - core) / 2.0 - fin_len
+        if np.any(core >= self.diameter):
+            out.append("core diameter must stay below grain diameter")
+        if np.any(web < 0.05 * self.diameter):
+            out.append("web thinner than 5 % of the diameter")
+        spacing = 2.0 * (core / 2.0 + fin_len) * np.tan(np.pi / self.num_fins(p))
+        if np.any(fin_wid >= spacing):
+            out.append("fin tips intersect")
+        if np.any(fin_wid <= 0) or np.any(fin_len <= 0):
+            out.append("fin width and length must be positive")
+        return out
+
+    def decode(self, p) -> list[dict]:
+        cores, fl, fw, lengths = self._cores(p), self._fin_lengths(p), self._fin_widths(p), self._lengths(p)
+        n_fins = self.num_fins(p)
+        return [
+            {"type": "Finocyl",
+             "properties": {"coreDiameter": float(c), "diameter": self.diameter, "finLength": float(a),
+                            "finWidth": float(b), "inhibitedEnds": "Neither", "length": float(l),
+                            "numFins": n_fins}}
+            for c, a, b, l in zip(cores, fl, fw, lengths)
+        ]
+
+    def describe(self) -> dict:
+        return {"rules_version": self.rules_version, "family": self.family, "n_grains": self.n_grains,
+                "diameter_m": self.diameter, "base_length_m": self.base_length,
+                "core_frac": [self.core_min_frac, self.core_max_frac],
+                "fin_length_frac_of_free_radius": [self.fin_len_min_frac, self.fin_len_max_frac],
+                "fin_width_frac_of_spacing": [self.fin_wid_min_frac, self.fin_wid_max_frac],
+                "length_frac": [self.length_min_frac, self.length_max_frac],
+                "fins": [self.fins_min, self.fins_max]}
+
+
+def make_space(family: str = "bates", n_grains: int | None = None) -> SpaceBase:
+    if family == "bates":
+        return BatesSpace(n_grains=4 if n_grains is None else int(n_grains))
+    if family == "finocyl":
+        return FinocylSpace(n_grains=2 if n_grains is None else int(n_grains))
+    raise ValueError(f"unknown grain family: {family!r} (use 'bates' or 'finocyl')")
