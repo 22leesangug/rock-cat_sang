@@ -96,11 +96,11 @@ def main(argv=None) -> int:
     }, indent=2), encoding="utf-8")
 
     from grainrl.draw import draw_design
-    from grainrl.om_sim import load_fixture_data
-    from grainrl.ric_export import write_ric
     grains = space.decode(params)
     draw_design(grains, out / "grains.png", f"design for {name}")
     if cfg.get("fixture") and Path(cfg["fixture"]).exists():
+        from grainrl.om_sim import load_fixture_data
+        from grainrl.ric_export import write_ric
         write_ric(out / "design.ric", load_fixture_data(cfg["fixture"]), grains)
     import matplotlib
     matplotlib.use("Agg")
