@@ -5,7 +5,7 @@ point (the centre of the design space). Each step changes ONE design variable by
 (or does nothing); at most `max_edits` edits. The initial design counts as candidate 0.
 
 Reward: improvement of the running best max_error and the running best MAE, each divided by
-its value at the initial design, averaged. Nothing is paid for recovering an old record and
+its value at the initial design, averaged (weights 1 - mae_weight and mae_weight, default 0.5 each). Nothing is paid for recovering an old record and
 nothing is subtracted when a metric gets worse. Invalid designs are rejected (design stays
 where it was, reward 0) and counted.
 """
@@ -30,6 +30,7 @@ class EnvConfig:
     obs_points: int = 64
     stop_on_success: bool = True
     success_bonus: float = 0.0
+    mae_weight: float = 0.5      # share of the reward paid for MAE improvement (the rest: max error)
     split: str = "train"
 
     def to_dict(self):
@@ -109,8 +110,9 @@ class GrainEditEnv(gym.Env):
             self.p, self.cur, self.last_invalid = cand_p, cand, False
             d_max = max(0.0, self.best_max - cand.max_error)
             d_mae = max(0.0, self.best_mae - cand.mae)
-            reward = 0.5 * (d_max / max(self.init_max, self.ev.max_tol)
-                            + d_mae / max(self.init_mae, self.ev.mae_tol))
+            w = self.cfg.mae_weight
+            reward = ((1.0 - w) * d_max / max(self.init_max, self.ev.max_tol)
+                      + w * d_mae / max(self.init_mae, self.ev.mae_tol))
             self.best_max = min(self.best_max, cand.max_error)
             self.best_mae = min(self.best_mae, cand.mae)
             if cand.passed and self.first_pass is None:

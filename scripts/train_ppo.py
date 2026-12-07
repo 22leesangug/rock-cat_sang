@@ -52,7 +52,7 @@ def build_config(a) -> dict:
         "train_env": a.train_env, "model_path": a.model, "family": a.family, "n_grains": a.n_grains, "map_dim": a.map_dim, "blur": a.blur, "seed": a.seed, "split_seed": a.split_seed,
         "level_weights": [float(w) for w in a.level_weights.split(",")],
         "env": {"max_edits": a.max_edits, "steps": [float(s) for s in a.steps.split(",")],
-                "stop_on_success": True, "success_bonus": a.success_bonus},
+                "stop_on_success": True, "success_bonus": a.success_bonus, "mae_weight": a.mae_weight},
     }
 
 
@@ -77,6 +77,8 @@ def main():
     ap.add_argument("--blur", type=float, default=0.0, help="Gaussian blur (progress units); 0 = official metric")
     ap.add_argument("--level-weights", default="0.5,0.3,0.2", help="L1,L2,L3 sampling weights in training")
     ap.add_argument("--success-bonus", type=float, default=0.0)
+    ap.add_argument("--mae-weight", type=float, default=0.5,
+                    help="share of the reward paid for MAE improvement; the rest is paid for max-error improvement")
     ap.add_argument("--eval-every", type=int, default=20_000)
     ap.add_argument("--n-val", type=int, default=16, help="validation targets per level")
     ap.add_argument("--device", default="cpu")
