@@ -95,6 +95,65 @@ def test_exact_design_passes_and_baselines_run(library):
         assert 0 <= out["final_max_error"] <= 1 and len(out["trace_best_max_error"]) <= 25
 
 
+# ------------------------------------------------------------------ variable grain count
+def test_variable_count_bates_space_switches_grains_on_and_off():
+    from grainrl.grain_rules import VarBatesSpace, make_space
+    sp = make_space("bates_var", 4)
+    steps = (0.1, 0.025)
+    assert isinstance(sp, VarBatesSpace) and sp.n_params == 12 and sp.rules_version == "bates_var-v1"
+    assert make_space("bates_var").n_grains == 6
+    c = sp.center()
+    assert sp.violations(c) == [] and len(sp.decode(c)) == 4          # start: every slot on
+    assert sp.n_actions(steps) == 1 + 2 * 8 * 2 + 4
+    q = sp.apply_action(c, 1, steps)                                   # ordinary edit: slot 0 core, up
+    assert q[0] == pytest.approx(0.6) and np.array_equal(q[1:], c[1:])
+    first_toggle = 1 + 2 * 8 * 2
+    off = sp.apply_action(c, first_toggle + 1, steps)                  # switch slot 1 off
+    assert off[9] == 0.0 and np.array_equal(np.delete(off, 9), np.delete(c, 9))
+    grains = sp.decode(off)
+    assert len(grains) == 3 and list(sp.active(off)) == [True, False, True, True]
+    assert np.array_equal(sp.apply_action(off, first_toggle + 1, steps), c)   # and on again
+    none = c.copy()
+    none[8:] = 0.0
+    assert sp.violations(none) == ["no grain switched on"]
+    # a switched-off slot does not influence the result; a switched-on one does
+    sim = FakeSim(sp)
+    changed = off.copy()
+    changed[1], changed[5] = 0.9, 0.1
+    assert np.array_equal(sim.run(off).f, sim.run(changed).f)
+    assert not np.array_equal(sim.run(off).f, sim.run(c).f)
+    # the count is read from the on values alone (>= 0.5), so any point of the unit cube decodes
+    rng = np.random.default_rng(0)
+    for p in (sp.sample(rng) for _ in range(500)):
+        assert len(sp.decode(p)) == int((p[8:] >= 0.5).sum())
+
+
+def test_variable_count_environment_runs(tmp_path):
+    pytest.importorskip("gymnasium")
+    from gymnasium.utils.env_checker import check_env
+    from grainrl.factory import make_env
+    from grainrl.grain_rules import make_space
+    sp, rng, curves, params = make_space("bates_var", 3), np.random.default_rng(0), [], []
+    sim = FakeSim(sp)
+    for _ in range(140):
+        p = sp.sample(rng)
+        r = sim.run(p)
+        if r.valid:
+            curves.append(normalize(r.t, r.f))
+            params.append(p)
+    lib = tmp_path / "lib.npz"
+    save_library(lib, curves, np.array(params), {"space": sp.describe()})
+    env = make_env({"sim": "fake", "library": str(lib), "family": "bates_var", "n_grains": 3, "seed": 0,
+                    "env": {"max_edits": 12}})
+    check_env(env, skip_render_check=True)
+    env.reset(seed=0)
+    assert env.action_space.n == sp.n_actions(env.cfg.steps)
+    for a in range(env.action_space.n - 3, env.action_space.n):       # switch all three slots off
+        obs, r, te, tr, _ = env.step(a)
+        assert np.all(np.isfinite(obs))
+    assert env.n_invalid == 1 and len(sp.decode(env.p)) == 1          # the last switch-off is rejected
+
+
 # ------------------------------------------------------------------ finocyl family
 def test_finocyl_space_is_valid_by_construction_and_decodes():
     from grainrl.grain_rules import FinocylSpace, make_space

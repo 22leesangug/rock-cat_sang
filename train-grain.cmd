@@ -2,7 +2,7 @@
 rem Grain RL pipeline: target library -> PPO training -> evaluation -> plots.
 rem Usage:  train-grain.cmd [seed] [family]      e.g.  train-grain.cmd 0        train-grain.cmd 0 finocyl
 rem   seed    default 0 (run again with 1, 2 for more seeds)
-rem   family  bates (default, stage 1) or finocyl (stage 2, slotted grains; slower - run check-grain.cmd --family finocyl first)
+rem   family  bates (default, stage 1), bates_var (BATES with up to 6 grains, each switched on/off by the agent) or finocyl (stage 2, slotted grains; slower - run check-grain.cmd --family finocyl first)
 rem Edit the settings below; everything is written to a new folder under results\.
 setlocal
 cd /d "%~dp0"

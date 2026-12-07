@@ -98,8 +98,9 @@ class FakeSim:
         why = self.space.violations(p)
         if why:
             return SimResult(False, "pre-rule: " + why[0])
-        core = self.space._cores(p)
-        length = self.space._lengths(p)
+        on = self.space.active(p)
+        core = self.space._cores(p)[on]
+        length = self.space._lengths(p)[on]
         web = (self.space.diameter - core) / 2.0
         t = np.linspace(0.0, 1.0, 120)
         burn = web.max() * t

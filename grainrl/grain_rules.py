@@ -7,6 +7,8 @@ the evaluation.
 
 Families
   bates    stack of BATES grains; per grain a core diameter and a length         (stage 1)
+  bates_var  the same, but with up to n_grains grains: each slot also has an on/off
+           value, so the number of grains is part of the design
   finocyl  stack of finocyl (slotted) grains; per grain core diameter, fin length,
            fin width and length, plus one shared fin count (3..8)                (stage 2)
 
@@ -26,7 +28,7 @@ from dataclasses import dataclass
 import numpy as np
 
 RULES_VERSION = "bates-v1"            # kept for older imports (BATES family)
-RULES_VERSIONS = {"bates": "bates-v1", "finocyl": "finocyl-v1"}
+RULES_VERSIONS = {"bates": "bates-v1", "bates_var": "bates_var-v1", "finocyl": "finocyl-v1"}
 FIXTURE_DIAMETER = 0.08305816611633224        # m, openMotor 'simple' fixture
 FIXTURE_LENGTH = 0.13970027940055882          # m, openMotor 'simple' fixture
 
@@ -57,6 +59,10 @@ class SpaceBase:
 
     def center(self) -> np.ndarray:
         return np.full(self.n_params, 0.5)
+
+    def active(self, p) -> np.ndarray:
+        """Which grain slots are in the motor (all of them, except for variable-count families)."""
+        return np.ones(self.n_grains, dtype=bool)
 
     def clip(self, p) -> np.ndarray:
         return np.clip(np.asarray(p, dtype=float), 0.0, 1.0)
@@ -220,9 +226,68 @@ class FinocylSpace(SpaceBase):
                 "fins": [self.fins_min, self.fins_max]}
 
 
+@dataclass(frozen=True)
+class VarBatesSpace(BatesSpace):
+    """BATES stack with a variable number of grains: `n_grains` slots, each switched on or off.
+
+    Layout of p: [core x n | length x n | on x n]. A slot is used when its `on` value is >= 0.5;
+    switched-off slots are simply left out of the motor. The edit actions for core and length are
+    the same as for BATES; `on` values are not stepped but flipped by one extra action per slot
+    (0 <-> 1), because a small step would do nothing until it crosses 0.5.
+    """
+    n_grains: int = 6                            # maximum number of grains (slots)
+    family = "bates_var"
+
+    @property
+    def n_params(self) -> int:
+        return 3 * self.n_grains
+
+    def _cores(self, p) -> np.ndarray:
+        return super()._cores(np.asarray(p)[: 2 * self.n_grains])
+
+    def _lengths(self, p) -> np.ndarray:
+        return super()._lengths(np.asarray(p)[: 2 * self.n_grains])
+
+    def active(self, p) -> np.ndarray:
+        return np.asarray(p, dtype=float)[2 * self.n_grains:] >= 0.5
+
+    def n_actions(self, steps) -> int:
+        return 1 + 2 * (2 * self.n_grains) * len(steps) + self.n_grains
+
+    def apply_action(self, p, action: int, steps) -> np.ndarray:
+        first_toggle = 1 + 2 * (2 * self.n_grains) * len(steps)
+        if int(action) < first_toggle:
+            return super().apply_action(p, action, steps)
+        q = np.array(p, dtype=float)
+        k = 2 * self.n_grains + int(action) - first_toggle
+        q[k] = 0.0 if q[k] >= 0.5 else 1.0
+        return q
+
+    def center(self) -> np.ndarray:
+        """Common start design: every slot switched on, core and length mid-range."""
+        p = np.full(self.n_params, 0.5)
+        p[2 * self.n_grains:] = 1.0
+        return p
+
+    def violations(self, p) -> list[str]:
+        out = super().violations(p)
+        if not out and not self.active(p).any():
+            out.append("no grain switched on")
+        return out
+
+    def decode(self, p) -> list[dict]:
+        grains = super().decode(p)
+        return [g for g, on in zip(grains, self.active(p)) if on]
+
+    def describe(self) -> dict:
+        return {**super().describe(), "variable_count": True, "min_grains": 1}
+
+
 def make_space(family: str = "bates", n_grains: int | None = None) -> SpaceBase:
     if family == "bates":
         return BatesSpace(n_grains=4 if n_grains is None else int(n_grains))
+    if family == "bates_var":
+        return VarBatesSpace(n_grains=6 if n_grains is None else int(n_grains))
     if family == "finocyl":
         return FinocylSpace(n_grains=2 if n_grains is None else int(n_grains))
-    raise ValueError(f"unknown grain family: {family!r} (use 'bates' or 'finocyl')")
+    raise ValueError(f"unknown grain family: {family!r} (use 'bates', 'bates_var' or 'finocyl')")
