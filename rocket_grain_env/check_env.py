@@ -3,6 +3,7 @@
 실행:
     python check_env.py                 # 가짜 시뮬레이터(mock)로 전체 점검
     python check_env.py --sim openmotor # 실제 openMotor로 점검 (1회 해석 시간·실패율 측정)
+    python check_env.py --sim srm --map-dim 250 --grain-model slot   # srm_sim 경유
 
 mock 모드
 1. Gymnasium 공식 env_checker 통과 여부
@@ -10,7 +11,7 @@ mock 모드
 3. 1회 해석 평균 시간 (시뮬레이터 교체 후 다시 재기)
 4. (stable-baselines3가 설치돼 있으면) PPO가 실제로 돌아가는지 짧게 실행
 
-openmotor 모드
+openmotor / srm 모드
 1. env_checker 통과 여부 (해석 몇 번만 호출하므로 실제 시뮬레이터로 돌려도 짧다)
 5. 무작위 유효 Slot 형상 50개를 1회씩 해석해 시간(평균, p50, p95, 최대)과 실패율 출력
    - 시간은 성공한 해석만 집계. 실패는 예외·NaN·빈 결과 모두 포함.
@@ -23,7 +24,8 @@ import time
 import numpy as np
 from gymnasium.utils.env_checker import check_env
 
-from rocket_env import RocketGrainEnv, mock_simulate, openmotor_simulate, sample_valid_grain
+from rocket_env import RocketGrainEnv, make_simulator, sample_valid_grain
+from rocket_env.simulator import GRAIN_MODELS
 
 N_TIMING_SHAPES = 50
 
@@ -96,11 +98,14 @@ def time_simulator(simulate, n: int = N_TIMING_SHAPES, seed: int = 0) -> dict:
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")  # Windows 콘솔(cp949)에서 한글·기호 출력 보장
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sim", choices=["mock", "openmotor"], default="mock",
-                        help="시뮬레이터 선택 (기본: mock)")
+    parser.add_argument("--sim", choices=["mock", "openmotor", "srm"], default="mock",
+                        help="시뮬레이터 선택 (기본: mock). srm = srm_sim 경유")
+    parser.add_argument("--map-dim", type=int, default=None, help="FMM 격자 해상도 250~2000 (실제 해석 전용)")
+    parser.add_argument("--grain-model", choices=GRAIN_MODELS, default="finocyl",
+                        help='"slot"은 논문 단면 그대로 (sim=srm 전용)')
     args = parser.parse_args()
 
-    simulate = openmotor_simulate if args.sim == "openmotor" else mock_simulate
+    simulate = make_simulator(args.sim, args.map_dim, args.grain_model)
     env = RocketGrainEnv(simulate=simulate)
 
     # 1. 공식 체크

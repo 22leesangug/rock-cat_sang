@@ -10,7 +10,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "rocket_grain_env"))
 sys.path.insert(0, str(ROOT))  # benchmark_openmotor_fixed 임포트용
 
-from rocket_env import RocketGrainEnv, SlotGrain, mock_simulate, openmotor_simulate  # noqa: E402
+from rocket_env import (  # noqa: E402
+    RocketGrainEnv,
+    SimulationError,
+    SlotGrain,
+    make_simulator,
+    mock_simulate,
+    openmotor_simulate,
+    srm_simulate,
+)
 from rocket_env import geometry  # noqa: E402
 
 REF_RIC = ROOT / "vendor" / "openMotor" / "test" / "data" / "regression" / "simple" / "motor.ric"
@@ -68,3 +76,48 @@ def test_openmotor_single_run_succeeds():
     t, F = openmotor_simulate(SlotGrain(N=6, Ri=0.015, w=0.015, f=0.004))
     assert len(t) > 1
     assert np.all(np.isfinite(t)) and np.all(np.isfinite(F))
+
+
+def _srm_available() -> bool:
+    if not _openmotor_available():
+        return False
+    try:
+        import srm_sim  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+requires_srm = pytest.mark.skipif(not _srm_available(), reason="srm_sim 또는 openMotor 미설치")
+SAMPLE = SlotGrain(N=6, Ri=0.012, w=0.010, f=0.003)
+
+
+@requires_srm
+def test_srm_backend_matches_direct_openmotor():
+    """같은 Finocyl 입력이면 srm_sim 경유 결과가 motorlib 직접 호출과 같아야 한다."""
+    t_direct, f_direct = openmotor_simulate(SAMPLE, {"mapDim": 250})
+    t_srm, f_srm = srm_simulate(SAMPLE, map_dim=250)
+    assert np.allclose(t_direct, t_srm) and np.allclose(f_direct, f_srm)
+
+
+@requires_srm
+def test_paper_slot_grain_is_close_to_finocyl_approximation():
+    """논문 단면(끝이 반원)과 Finocyl 근사(끝이 직각)는 총역적이 5% 이내로 가깝다."""
+    t_fin, f_fin = srm_simulate(SAMPLE, map_dim=250)
+    t_slot, f_slot = srm_simulate(SAMPLE, map_dim=250, grain_model="slot")
+    impulse_fin, impulse_slot = np.trapz(f_fin, t_fin), np.trapz(f_slot, t_slot)
+    assert abs(impulse_slot - impulse_fin) / impulse_fin < 0.05
+
+
+@requires_srm
+def test_srm_rejects_out_of_range_map_dim():
+    with pytest.raises(SimulationError):
+        srm_simulate(SAMPLE, map_dim=100)
+
+
+def test_make_simulator_rejects_unknown_names():
+    assert make_simulator("mock") is mock_simulate
+    with pytest.raises(ValueError):
+        make_simulator("nope")
+    with pytest.raises(ValueError):
+        make_simulator("openmotor", grain_model="slot")

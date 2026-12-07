@@ -1,0 +1,37 @@
+{
+  "args": {
+    "sim": "srm",
+    "map_dim": 250,
+    "grain_model": "slot",
+    "timesteps": 100000,
+    "n_envs": 6,
+    "n_steps": 256,
+    "fix_n": null,
+    "max_steps": 20,
+    "eval_episodes": 30,
+    "seed": 0,
+    "name": "srm-slot-md250-100k"
+  },
+  "train_seconds": 23219.00441599998,
+  "timesteps": 101376,
+  "eval": {
+    "ppo": {
+      "episodes": 30,
+      "mean_initial_error": 0.10654189555034901,
+      "mean_best_error": 0.025154225206971092,
+      "mean_error_reduction": 0.719115973941312,
+      "success_rate": 0.9333333333333333,
+      "invalid_rate": 0.0,
+      "mean_steps": 8.333333333333334
+    },
+    "random": {
+      "episodes": 30,
+      "mean_initial_error": 0.10654189555034901,
+      "mean_best_error": 0.07378478193064612,
+      "mean_error_reduction": 0.31049925414462204,
+      "success_rate": 0.1,
+      "invalid_rate": 0.26666666666666666,
+      "mean_steps": 14.1
+    }
+  }
+}

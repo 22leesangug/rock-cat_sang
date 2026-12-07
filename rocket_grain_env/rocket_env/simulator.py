@@ -9,10 +9,14 @@
                   물리적으로 정확하지 않다. 환경·학습 코드가 돌아가는지 확인하는 용도.
 - openmotor_simulate : 논문 변수(N, Ri, w, f) → openMotor Finocyl 파라미터로 변환한 뒤
                   vendor/openMotor의 motorlib를 직접 호출한다.
+- srm_simulate : srm_sim(bocchi428/srm_sim) 경유. 입력 검증·시간 상한이 있고, 논문 단면을
+                  그대로 그리는 커스텀 그레인(grain_model="slot")을 쓸 수 있다.
+- make_simulator : 이름("mock" | "openmotor" | "srm")으로 위 함수를 고른다.
 - 월드 모델(대리모델)을 쓰게 되면 같은 시그니처의 함수로 만들어 끼우면 된다.
 """
 import copy
 import functools
+import os
 import sys
 import warnings
 from pathlib import Path
@@ -130,3 +134,119 @@ def openmotor_simulate(grain: SlotGrain, config_overrides: dict | None = None) -
     if not (np.all(np.isfinite(time)) and np.all(np.isfinite(force))):
         raise SimulationError("openMotor 결과에 NaN/inf 포함")
     return time, force
+
+
+# ---------------------------------------------------------------------------
+# srm_sim 백엔드 (https://github.com/bocchi428/srm_sim)
+#   입력 검증(범위 밖 값·모르는 키를 오류로 돌려줌), 시간 상한, 커스텀 그레인 등록을 제공한다.
+#   설치: pip install "srm_sim @ git+https://github.com/bocchi428/srm_sim@92f71d0"
+# ---------------------------------------------------------------------------
+SLOT_GRAIN_NAME = "Paper Slot"
+GRAIN_MODELS = ("finocyl", "slot")
+
+
+@functools.lru_cache(maxsize=1)
+def _srm():
+    """srm_sim 임포트 + 논문 Slot 그레인 등록. 프로세스당 한 번 (병렬 학습의 워커마다 한 번)."""
+    root = Path(os.environ.get("OPENMOTOR_ROOT", OPENMOTOR_ROOT)).resolve()
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # openMotor를 pip로 설치하지 않았을 때의 버전 경고
+            import srm_sim
+        from motorlib.grain import FmmGrain
+        from motorlib.properties import FloatProperty, IntProperty
+
+        base = srm_sim.load_ric(REFERENCE_RIC)
+    except Exception as exc:
+        raise SimulationError(f"srm_sim/openMotor를 불러올 수 없음: {exc}") from exc
+
+    class PaperSlotGrain(FmmGrain):
+        """손지현 외(2014) Slot 그레인 단면: 내부 원 + 끝이 반원(반경 f)인 슬롯 N개.
+
+        Finocyl 근사와 달리 슬롯 끝의 필렛을 그대로 그린다. 슬롯 끝 반원의 중심이
+        Rp = R0 - w - f 이고 최외곽이 R0 - w 이므로 웹 두께가 정확히 w다.
+        """
+        geomName = SLOT_GRAIN_NAME
+
+        def __init__(self):
+            super().__init__()
+            self.props["numSlots"] = IntProperty("Number of slots", "", 0, 64)
+            self.props["innerRadius"] = FloatProperty("Inner circle radius Ri", "m", 0, 1)
+            self.props["web"] = FloatProperty("Web thickness w", "m", 0, 1)
+            self.props["fillet"] = FloatProperty("Fillet radius f", "m", 0, 1)
+
+        def generateCoreMap(self):
+            ri = self.normalize(self.props["innerRadius"].getValue())
+            fillet = self.normalize(self.props["fillet"].getValue())
+            rp = 1.0 - self.normalize(self.props["web"].getValue()) - fillet  # 정규화 좌표에서 R0 = 1
+            n = self.props["numSlots"].getValue()
+            self.coreMap[self.mapX**2 + self.mapY**2 < ri**2] = 0
+            for i in range(n):
+                theta = 2 * np.pi / n * i
+                along = np.cos(theta) * self.mapX + np.sin(theta) * self.mapY
+                across = -np.sin(theta) * self.mapX + np.cos(theta) * self.mapY
+                body = (along > 0) & (along < rp) & (np.abs(across) < fillet)
+                tip = (along - rp) ** 2 + across**2 < fillet**2
+                self.coreMap[body | tip] = 0
+
+    if SLOT_GRAIN_NAME not in srm_sim.describe_schema()["grains"]:
+        srm_sim.register_grain_type(PaperSlotGrain)
+    return srm_sim, base
+
+
+def _first_grain(grain: SlotGrain, length: float, grain_model: str) -> dict:
+    if grain_model == "finocyl":
+        return {"type": "Finocyl", "properties": slot_to_finocyl(grain, length)}
+    if grain_model == "slot":
+        return {"type": SLOT_GRAIN_NAME, "properties": {
+            "numSlots": int(grain.N), "innerRadius": grain.Ri, "web": grain.w, "fillet": grain.f,
+            "diameter": 2.0 * R0, "length": length, "inhibitedEnds": "Neither"}}
+    raise ValueError(f"grain_model은 {GRAIN_MODELS} 중 하나여야 함: {grain_model!r}")
+
+
+def srm_simulate(
+    grain: SlotGrain,
+    map_dim: int | None = None,
+    grain_model: str = "finocyl",
+    max_time: float | None = 30.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """srm_sim으로 해석한다. 기준 모터의 첫 번째 그레인만 Slot 형상으로 바꾼다.
+
+    map_dim     : FMM 격자 해상도 (250~2000, None이면 기준 모터 값 750). 낮을수록 빠르고 거칠다.
+    grain_model : "finocyl" = openMotor Finocyl 근사(끝이 직각), "slot" = 논문 단면 그대로(끝이 반원).
+    max_time    : 1회 해석 시간 상한 [s]. 넘으면 SimulationError.
+    """
+    srm, base = _srm()
+    grains = copy.deepcopy(base["grains"])
+    grains[0] = _first_grain(grain, grains[0]["properties"]["length"], grain_model)
+    spec = {"grains": grains}
+    if map_dim is not None:
+        spec["config"] = {"mapDim": int(map_dim)}
+
+    result = srm.simulate(spec, base=base, max_time=max_time)
+    if not result.ok:
+        raise SimulationError(f"srm_sim 실패: {result.failure_reason}")
+    time = result.channels["time"]
+    force = result.channels["force"]
+    if len(time) < 2 or len(time) != len(force):
+        raise SimulationError("srm_sim 결과가 비어 있음")
+    return time, force
+
+
+def make_simulator(name: str = "mock", map_dim: int | None = None, grain_model: str = "finocyl"):
+    """이름으로 시뮬레이터를 고른다. 반환값은 pickle 가능해서 병렬 환경(SubprocVecEnv)에 넘길 수 있다.
+
+    name: "mock" | "openmotor"(motorlib 직접 호출) | "srm"(srm_sim 경유)
+    """
+    if name == "mock":
+        return mock_simulate
+    if name == "openmotor":
+        if grain_model != "finocyl":
+            raise ValueError('grain_model="slot"은 sim="srm"에서만 지원')
+        overrides = {"mapDim": int(map_dim)} if map_dim is not None else None
+        return functools.partial(openmotor_simulate, config_overrides=overrides)
+    if name == "srm":
+        return functools.partial(srm_simulate, map_dim=map_dim, grain_model=grain_model)
+    raise ValueError(f"알 수 없는 시뮬레이터: {name!r} (mock | openmotor | srm)")

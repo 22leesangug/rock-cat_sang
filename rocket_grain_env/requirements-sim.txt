@@ -1,0 +1,7 @@
+# 실제 해석(openMotor / srm_sim)용 의존성. 루트 requirements.txt에 더해 설치한다.
+# openMotor 소스는 vendor/openMotor에 따로 clone한다 (README_env.md 참고).
+numpy>=1.26,<2            # scikit-fmm 2023.4.2 휠이 NumPy 2와 맞지 않는다
+scipy>=1.10
+scikit-fmm==2023.4.2
+PyYAML>=6,<7
+srm_sim @ git+https://github.com/bocchi428/srm_sim@92f71d0
