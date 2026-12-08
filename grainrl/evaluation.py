@@ -80,6 +80,10 @@ class Evaluator:
             self._cache.popitem(last=False)
         return res
 
+    def cached(self, p) -> SimResult | None:
+        """Simulation result of a design that was already evaluated (None if it left the cache); no counters."""
+        return self._cache.get(tuple(np.round(np.asarray(p, dtype=float), 9)))
+
     def evaluate(self, target: Target, p) -> Candidate:
         res = self.simulate(p)
         if not res.valid:

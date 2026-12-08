@@ -46,6 +46,15 @@ def make_train_env(cfg: dict, rank: int):
     return Monitor(make_env(cfg, rank, "train"))
 
 
+EPISODE_KEYS = ("target_id", "level", "steps", "initial_max_error", "final_max_error", "final_mae", "final_passed",
+                "n_invalid", "best_candidate_index", "best_params", "best_thrust", "target_y")
+
+
+def episode_record(summary: dict, timesteps: int) -> dict:
+    """What is kept per episode in episodes.jsonl / val_episodes.jsonl (see scripts/show_episodes.py)."""
+    return {"timesteps": int(timesteps), **{k: summary[k] for k in EPISODE_KEYS if k in summary}}
+
+
 def build_config(a) -> dict:
     return {
         "source_root": a.source_root, "fixture": a.fixture, "library": a.library, "sim": a.sim,
@@ -99,7 +108,9 @@ def main():
          "rules_version": build_space(cfg).rules_version, "args": vars(a)}, indent=2), encoding="utf-8")
 
     val_env = make_env(cfg, rank=999, split="val")
-    val_targets = {lv: val_env.sampler.fixed_set("val", lv, a.n_val) for lv in LEVELS}
+    # validate only on the levels the policy is trained on (a level with weight 0 is switched off)
+    val_targets = {lv: val_env.sampler.fixed_set("val", lv, a.n_val)
+                   for lv, w in zip(LEVELS, cfg["level_weights"]) if w > 0}
 
     class Log(BaseCallback):
         def __init__(self):
@@ -108,6 +119,9 @@ def main():
             self.next_eval = a.eval_every
             self.train_f = (run_dir / "train_log.csv").open("w", newline="", encoding="utf-8")
             self.val_f = (run_dir / "val_log.csv").open("w", newline="", encoding="utf-8")
+            # one JSON line per finished episode: the design the agent returned and its simulated thrust curve
+            self.ep_f = (run_dir / "episodes.jsonl").open("w", encoding="utf-8")
+            self.vep_f = (run_dir / "val_episodes.jsonl").open("w", encoding="utf-8")
             self.tw = csv.writer(self.train_f)
             self.vw = csv.writer(self.val_f)
             self.tw.writerow(["timesteps", "level", "initial_max_error", "final_max_error", "final_mae",
@@ -121,6 +135,7 @@ def main():
                     self.tw.writerow([self.num_timesteps, s["level"], s["initial_max_error"],
                                       s["final_max_error"], s["final_mae"], int(s["final_passed"]), s["n_invalid"],
                                       s.get("real_check_max_error", float("nan")), s.get("real_check_mae", float("nan"))])
+                    self.ep_f.write(json.dumps(episode_record(s, self.num_timesteps)) + "\n")
             if self.num_timesteps >= self.next_eval:
                 self.next_eval += a.eval_every
                 self.validate()
@@ -130,8 +145,10 @@ def main():
             v = validation_score(self.model, val_env, val_targets)
             score = v["max_error"] + v["mae"]
             self.vw.writerow([self.num_timesteps, v["max_error"], v["mae"], v["pass_rate"], score])
-            self.val_f.flush()
-            self.train_f.flush()
+            for row in v["rows"]:
+                self.vep_f.write(json.dumps(episode_record(row, self.num_timesteps)) + "\n")
+            for f in (self.val_f, self.train_f, self.ep_f, self.vep_f):
+                f.flush()
             print(f"[val @ {self.num_timesteps}] max_error {v['max_error']:.3f} mae {v['mae']:.3f} "
                   f"pass {v['pass_rate']:.2f}  ({(time.time() - t_start) / 60:.1f} min elapsed)", flush=True)
             if score < self.best:
@@ -140,8 +157,8 @@ def main():
 
         def _on_training_end(self):
             self.validate()
-            self.train_f.close()
-            self.val_f.close()
+            for f in (self.train_f, self.val_f, self.ep_f, self.vep_f):
+                f.close()
 
     t_start = time.time()
     makers = [functools.partial(make_train_env, cfg, rank) for rank in range(a.n_envs)]

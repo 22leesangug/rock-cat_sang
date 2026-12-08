@@ -133,6 +133,16 @@ class GrainEditEnv(gym.Env):
 
     def summary(self) -> dict:
         i, best = self._best_cand()
+        out = self._summary_numbers(i, best)
+        # For the episode logs: the target and the thrust curve of the returned design, so the
+        # design and its simulated result can be looked at after training (scripts/show_episodes.py).
+        out["target_y"] = [round(float(v), 4) for v in resample(self.target.x, self.target.y, 101)]
+        res = self.ev.cached(self.cand_params[i]) if hasattr(self.ev, "cached") else None
+        if res is not None and res.valid:
+            out["best_thrust"] = {"t": [round(float(v), 4) for v in res.t], "f": [round(float(v), 2) for v in res.f]}
+        return out
+
+    def _summary_numbers(self, i: int, best: Candidate) -> dict:
         return {
             "target_id": self.target.tid, "level": self.target.level, "steps": self.steps,
             "initial_max_error": self.init_max, "initial_mae": self.init_mae,

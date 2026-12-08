@@ -27,4 +27,5 @@ def validation_score(model, env, targets_by_level: dict) -> dict:
         "mae": float(np.mean([r["final_mae"] for r in rows])),
         "pass_rate": float(np.mean([r["final_passed"] for r in rows])),
         "n": len(rows),
+        "rows": rows,
     }
