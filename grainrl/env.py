@@ -30,6 +30,7 @@ class EnvConfig:
     obs_points: int = 64
     stop_on_success: bool = True
     success_bonus: float = 0.0
+    multi_step: float = 0.0      # 0: one variable per edit; > 0: every edit moves ALL variables, each by up to this fraction
     mae_weight: float = 0.5      # share of the reward paid for MAE improvement (the rest: max error)
     split: str = "train"
 
@@ -47,7 +48,10 @@ class GrainEditEnv(gym.Env):
         self.cfg = cfg or EnvConfig()
         self.fixed_target = fixed_target
         self.P = space.n_params
-        self.action_space = spaces.Discrete(space.n_actions(self.cfg.steps))
+        if self.cfg.multi_step > 0:
+            self.action_space = spaces.Box(-1.0, 1.0, shape=(self.P,), dtype=np.float32)
+        else:
+            self.action_space = spaces.Discrete(space.n_actions(self.cfg.steps))
         n_obs = 2 * self.cfg.obs_points + self.P + 7
         self.observation_space = spaces.Box(-np.inf, np.inf, shape=(n_obs,), dtype=np.float32)
         self.rng = np.random.default_rng()
@@ -66,7 +70,7 @@ class GrainEditEnv(gym.Env):
     def _evaluate_initial(self) -> Candidate:
         return self.ev.evaluate(self.target, self.p)
 
-    def _evaluate_edit(self, cand_p: np.ndarray, action: int) -> Candidate:
+    def _evaluate_edit(self, cand_p: np.ndarray, action) -> Candidate:
         return self.ev.evaluate(self.target, cand_p)
 
     def _best_cand(self) -> tuple[int, Candidate]:
@@ -101,8 +105,12 @@ class GrainEditEnv(gym.Env):
         return self._obs(), {}
 
     def step(self, action):
-        action = int(action)
-        cand_p = self.space.apply_action(self.p, action, self.cfg.steps)
+        if self.cfg.multi_step > 0:
+            delta = np.clip(np.asarray(action, dtype=float).reshape(self.P), -1.0, 1.0) * self.cfg.multi_step
+            cand_p = np.clip(self.p + delta, 0.0, 1.0)
+        else:
+            action = int(action)
+            cand_p = self.space.apply_action(self.p, action, self.cfg.steps)
         self.steps += 1
         cand = self._evaluate_edit(cand_p, action)
         reward = 0.0

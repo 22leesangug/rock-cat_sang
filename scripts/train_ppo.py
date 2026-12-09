@@ -61,7 +61,7 @@ def build_config(a) -> dict:
         "train_env": a.train_env, "model_path": a.model, "family": a.family, "n_grains": a.n_grains, "map_dim": a.map_dim, "blur": a.blur, "seed": a.seed, "split_seed": a.split_seed,
         "level_weights": [float(w) for w in a.level_weights.split(",")], "ent_coef": a.ent_coef,
         "env": {"max_edits": a.max_edits, "steps": [float(s) for s in a.steps.split(",")],
-                "stop_on_success": True, "success_bonus": a.success_bonus, "mae_weight": a.mae_weight},
+                "stop_on_success": True, "multi_step": a.multi_step, "success_bonus": a.success_bonus, "mae_weight": a.mae_weight},
     }
 
 
@@ -85,6 +85,8 @@ def main():
     ap.add_argument("--steps", default="0.1,0.025", help="edit sizes (fraction of the variable range)")
     ap.add_argument("--blur", type=float, default=0.0, help="Gaussian blur (progress units); 0 = official metric")
     ap.add_argument("--level-weights", default="0.5,0.3,0.2", help="L1,L2,L3 sampling weights in training")
+    ap.add_argument("--multi-step", type=float, default=0.0,
+                    help="> 0: each edit moves all variables, each by up to this fraction of its range (--steps is then unused)")
     ap.add_argument("--ent-coef", type=float, default=0.01, help="PPO entropy coefficient (exploration)")
     ap.add_argument("--success-bonus", type=float, default=0.0)
     ap.add_argument("--mae-weight", type=float, default=0.5,
@@ -170,7 +172,7 @@ def main():
         vec = DummyVecEnv(makers)
     model = PPO("MlpPolicy", vec, n_steps=128, batch_size=256, n_epochs=6, gamma=0.99, ent_coef=a.ent_coef,
                 learning_rate=3e-4, seed=a.seed, device=a.device, verbose=1,
-                policy_kwargs={"net_arch": [256, 256]})
+                policy_kwargs={"net_arch": [256, 256], **({"log_std_init": -0.7} if a.multi_step > 0 else {})})
     model.learn(total_timesteps=a.total_steps, callback=Log())
     model.save(run_dir / "last")
     vec.close()

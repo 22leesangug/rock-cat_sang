@@ -256,3 +256,14 @@ def test_ric_export_and_drawing_roundtrip(tmp_path):
         assert back["grains"] == grains and back["nozzle"] == fixture["nozzle"]
         draw_design(grains, tmp_path / f"{space.family}.png")
         assert (tmp_path / f"{space.family}.png").stat().st_size > 5000
+
+
+def test_multi_step_moves_every_variable(library):
+    pytest.importorskip("gymnasium")
+    from grainrl.env import EnvConfig, GrainEditEnv
+    env = GrainEditEnv(Evaluator(FakeSim(SPACE)), SPACE, TargetSampler(library, n_val=10, n_test=20),
+                       EnvConfig(max_edits=3, multi_step=0.1))
+    env.reset(seed=0)
+    assert env.action_space.shape == (SPACE.n_params,)
+    env.step(np.full(SPACE.n_params, 2.0))            # clipped to +1 -> +0.1 on every variable
+    assert env.last_invalid or np.allclose(env.p, 0.6)

@@ -11,10 +11,11 @@ def run_episode(env, target, policy=None, rng=None, deterministic: bool = True) 
     done, info = False, {}
     while not done:
         if policy is None:
-            action = int(rng.integers(env.action_space.n))
+            action = (int(rng.integers(env.action_space.n)) if hasattr(env.action_space, "n")
+                      else rng.uniform(-1.0, 1.0, env.action_space.shape))
         else:
             action, _ = policy.predict(obs, deterministic=deterministic)
-        obs, _, terminated, truncated, info = env.step(int(action))
+        obs, _, terminated, truncated, info = env.step(action)
         done = terminated or truncated
     return info["episode_summary"]
 
