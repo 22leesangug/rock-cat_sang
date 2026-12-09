@@ -59,7 +59,7 @@ def build_config(a) -> dict:
     return {
         "source_root": a.source_root, "fixture": a.fixture, "library": a.library, "sim": a.sim,
         "train_env": a.train_env, "model_path": a.model, "family": a.family, "n_grains": a.n_grains, "map_dim": a.map_dim, "blur": a.blur, "seed": a.seed, "split_seed": a.split_seed,
-        "level_weights": [float(w) for w in a.level_weights.split(",")],
+        "level_weights": [float(w) for w in a.level_weights.split(",")], "ent_coef": a.ent_coef,
         "env": {"max_edits": a.max_edits, "steps": [float(s) for s in a.steps.split(",")],
                 "stop_on_success": True, "success_bonus": a.success_bonus, "mae_weight": a.mae_weight},
     }
@@ -85,6 +85,7 @@ def main():
     ap.add_argument("--steps", default="0.1,0.025", help="edit sizes (fraction of the variable range)")
     ap.add_argument("--blur", type=float, default=0.0, help="Gaussian blur (progress units); 0 = official metric")
     ap.add_argument("--level-weights", default="0.5,0.3,0.2", help="L1,L2,L3 sampling weights in training")
+    ap.add_argument("--ent-coef", type=float, default=0.01, help="PPO entropy coefficient (exploration)")
     ap.add_argument("--success-bonus", type=float, default=0.0)
     ap.add_argument("--mae-weight", type=float, default=0.5,
                     help="share of the reward paid for MAE improvement; the rest is paid for max-error improvement")
@@ -167,7 +168,7 @@ def main():
     else:                                   # learned environments are cheap: one process, models loaded once each
         from stable_baselines3.common.vec_env import DummyVecEnv
         vec = DummyVecEnv(makers)
-    model = PPO("MlpPolicy", vec, n_steps=128, batch_size=256, n_epochs=6, gamma=0.99, ent_coef=0.01,
+    model = PPO("MlpPolicy", vec, n_steps=128, batch_size=256, n_epochs=6, gamma=0.99, ent_coef=a.ent_coef,
                 learning_rate=3e-4, seed=a.seed, device=a.device, verbose=1,
                 policy_kwargs={"net_arch": [256, 256]})
     model.learn(total_timesteps=a.total_steps, callback=Log())

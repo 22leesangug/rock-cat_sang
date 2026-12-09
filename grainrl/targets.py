@@ -2,8 +2,8 @@
 
 L1  curves produced by the simulator itself (reachable by construction)
 L2  two L1 curves of the same split spliced together (often close, not guaranteed)
-L3  random piecewise curves from PROJECT_HANDOFF_KO.md section 2 (frequently unreachable
-    with a BATES stack)
+L3  synthetic piecewise curves from scripts/generate_curve.py (frequently unreachable);
+    random_target() is the earlier L3 generator, kept for reference
 
 All targets are normalised curves (progress in [0, 1], height max = 1).
 Generator version is recorded in grainrl.GENERATOR_VERSION.
@@ -84,6 +84,24 @@ def random_target(rng: np.random.Generator, p_flat_line: float = 0.1,
                                          "shapes": [str(s) for s in shapes]})
 
 
+def synthetic_target(rng: np.random.Generator, n_points: int = 301, tid: str = "L3") -> Target:
+    """L3 curve from scripts/generate_curve.py (3-6 segments incl. gaussian peaks; 10% flat line)."""
+    global _GENERATE_CURVE
+    if _GENERATE_CURVE is None:
+        import importlib.util
+        path = Path(__file__).resolve().parent.parent / "scripts" / "generate_curve.py"
+        spec = importlib.util.spec_from_file_location("_generate_curve", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _GENERATE_CURVE = mod.generate_curve
+    seed = int(rng.integers(1 << 31))
+    x, y = _GENERATE_CURVE(seed, n_points)
+    return Target(x, y, "L3", tid, meta={"generator": "generate_curve", "curve_seed": seed})
+
+
+_GENERATE_CURVE = None
+
+
 # -------------------------------------------------------------------- L2 splice
 def splice_targets(a: Target, b: Target, rng: np.random.Generator, tid: str) -> Target:
     """Curve a squeezed into [0, u], curve b into [u, 1], joined continuously."""
@@ -146,7 +164,7 @@ class TargetSampler:
             i, j = rng.choice(self.idx[split], size=2, replace=len(self.idx[split]) < 2)
             return splice_targets(self._l1(int(i), split), self._l1(int(j), split), rng,
                                   f"L2-{split}-{int(rng.integers(1 << 30))}")
-        return random_target(rng, self.p_flat_line, tid=f"L3-{split}-{int(rng.integers(1 << 30))}")
+        return synthetic_target(rng, tid=f"L3-{split}-{int(rng.integers(1 << 30))}")
 
     def fixed_set(self, split: str, level: str, n: int) -> list[Target]:
         """Deterministic target list for validation / test (same every call)."""
