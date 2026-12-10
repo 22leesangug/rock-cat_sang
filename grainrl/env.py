@@ -31,6 +31,7 @@ class EnvConfig:
     stop_on_success: bool = True
     success_bonus: float = 0.0
     multi_step: float = 0.0      # 0: one variable per edit; > 0: every edit moves ALL variables, each by up to this fraction
+    multi_step_end: float = 0.0  # > 0 (with multi_step): the limit shrinks linearly from multi_step (first edit) to this (last edit)
     mae_weight: float = 0.5      # share of the reward paid for MAE improvement (the rest: max error)
     split: str = "train"
 
@@ -106,7 +107,11 @@ class GrainEditEnv(gym.Env):
 
     def step(self, action):
         if self.cfg.multi_step > 0:
-            delta = np.clip(np.asarray(action, dtype=float).reshape(self.P), -1.0, 1.0) * self.cfg.multi_step
+            limit = self.cfg.multi_step
+            if self.cfg.multi_step_end > 0:
+                frac = self.steps / max(self.cfg.max_edits - 1, 1)
+                limit += (self.cfg.multi_step_end - limit) * frac
+            delta = np.clip(np.asarray(action, dtype=float).reshape(self.P), -1.0, 1.0) * limit
             cand_p = np.clip(self.p + delta, 0.0, 1.0)
         else:
             action = int(action)

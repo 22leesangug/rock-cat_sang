@@ -267,3 +267,17 @@ def test_multi_step_moves_every_variable(library):
     assert env.action_space.shape == (SPACE.n_params,)
     env.step(np.full(SPACE.n_params, 2.0))            # clipped to +1 -> +0.1 on every variable
     assert env.last_invalid or np.allclose(env.p, 0.6)
+
+
+def test_multi_step_limit_shrinks(library):
+    pytest.importorskip("gymnasium")
+    from grainrl.env import EnvConfig, GrainEditEnv
+    env = GrainEditEnv(Evaluator(FakeSim(SPACE)), SPACE, TargetSampler(library, n_val=10, n_test=20),
+                       EnvConfig(max_edits=3, multi_step=0.1, multi_step_end=0.02, stop_on_success=False))
+    env.reset(seed=0)
+    moves = []
+    for _ in range(3):
+        before = env.p.copy()
+        env.step(np.full(SPACE.n_params, 1.0))
+        moves.append(float(np.max(env.cand_params[-1] - before)))
+    assert moves == pytest.approx([0.1, 0.06, 0.02])

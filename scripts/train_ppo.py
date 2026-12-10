@@ -61,7 +61,7 @@ def build_config(a) -> dict:
         "train_env": a.train_env, "model_path": a.model, "family": a.family, "n_grains": a.n_grains, "map_dim": a.map_dim, "blur": a.blur, "seed": a.seed, "split_seed": a.split_seed,
         "level_weights": [float(w) for w in a.level_weights.split(",")], "ent_coef": a.ent_coef,
         "env": {"max_edits": a.max_edits, "steps": [float(s) for s in a.steps.split(",")],
-                "stop_on_success": True, "multi_step": a.multi_step, "success_bonus": a.success_bonus, "mae_weight": a.mae_weight},
+                "stop_on_success": True, "multi_step": a.multi_step, "multi_step_end": a.multi_step_end, "success_bonus": a.success_bonus, "mae_weight": a.mae_weight},
     }
 
 
@@ -87,6 +87,8 @@ def main():
     ap.add_argument("--level-weights", default="0.5,0.3,0.2", help="L1,L2,L3 sampling weights in training")
     ap.add_argument("--multi-step", type=float, default=0.0,
                     help="> 0: each edit moves all variables, each by up to this fraction of its range (--steps is then unused)")
+    ap.add_argument("--multi-step-end", type=float, default=0.0,
+                    help="> 0: the --multi-step limit shrinks linearly to this value by the last edit")
     ap.add_argument("--ent-coef", type=float, default=0.01, help="PPO entropy coefficient (exploration)")
     ap.add_argument("--success-bonus", type=float, default=0.0)
     ap.add_argument("--mae-weight", type=float, default=0.5,
