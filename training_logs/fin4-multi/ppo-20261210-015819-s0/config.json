@@ -1,0 +1,64 @@
+{
+  "run_id": "5170b34cb2f74628a684ac61f02635ff",
+  "config": {
+    "source_root": "vendor/openMotor",
+    "fixture": "vendor/openMotor/test/data/regression/simple/motor.ric",
+    "library": "results/fin4/targets_finocyl4_md250.npz",
+    "sim": "openmotor",
+    "train_env": "real",
+    "model_path": null,
+    "family": "finocyl",
+    "n_grains": 4,
+    "map_dim": 250,
+    "blur": 0.02,
+    "seed": 0,
+    "split_seed": 0,
+    "level_weights": [
+      0.5,
+      0.3,
+      0.2
+    ],
+    "ent_coef": 0.0,
+    "env": {
+      "max_edits": 40,
+      "steps": [
+        0.1,
+        0.025
+      ],
+      "stop_on_success": true,
+      "multi_step": 0.15,
+      "success_bonus": 0.0,
+      "mae_weight": 0.5
+    }
+  },
+  "git_commit": "30929403f5b9cc0350f1434cd4efc77beb17b001",
+  "generator_version": "v2",
+  "rules_version": "finocyl-v1",
+  "args": {
+    "source_root": "vendor/openMotor",
+    "fixture": "vendor/openMotor/test/data/regression/simple/motor.ric",
+    "library": "results/fin4/targets_finocyl4_md250.npz",
+    "sim": "openmotor",
+    "family": "finocyl",
+    "n_grains": 4,
+    "map_dim": 250,
+    "train_env": "real",
+    "model": null,
+    "n_envs": 28,
+    "total_steps": 1000000,
+    "seed": 0,
+    "split_seed": 0,
+    "max_edits": 40,
+    "steps": "0.1,0.025",
+    "blur": 0.02,
+    "level_weights": "0.5,0.3,0.2",
+    "multi_step": 0.15,
+    "ent_coef": 0.0,
+    "success_bonus": 0.0,
+    "mae_weight": 0.5,
+    "eval_every": 30000,
+    "n_val": 16,
+    "device": "cpu",
+    "out_dir": "results/fin4-multi"
+  }
+}
