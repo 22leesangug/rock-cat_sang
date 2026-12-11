@@ -220,7 +220,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source-root", default="vendor/openMotor")
     ap.add_argument("--fixture", default=None, help="default: <source-root>/test/data/regression/simple/motor.ric")
-    ap.add_argument("--family", choices=["bates", "bates_var", "finocyl"], default="bates")
+    ap.add_argument("--family", choices=["bates", "bates_var", "finocyl", "mixed"], default="bates")
     ap.add_argument("--n-grains", type=int, default=None)
     ap.add_argument("--map-dim", type=int, default=None, help="override openMotor mapDim (FMM grains only)")
     ap.add_argument("--with-learned", action="store_true", help="also run the surrogate / world-model pipeline (needs torch)")

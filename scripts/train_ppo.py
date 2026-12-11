@@ -71,7 +71,7 @@ def main():
     ap.add_argument("--fixture", default="")
     ap.add_argument("--library", required=True)
     ap.add_argument("--sim", choices=["openmotor", "fake"], default="openmotor")
-    ap.add_argument("--family", choices=["bates", "bates_var", "finocyl"], default="bates")
+    ap.add_argument("--family", choices=["bates", "bates_var", "finocyl", "mixed"], default="bates")
     ap.add_argument("--n-grains", type=int, default=None, help="default: 4 (bates) / 6 slots (bates_var) / 2 (finocyl)")
     ap.add_argument("--map-dim", type=int, default=None, help="override openMotor mapDim (FMM grains only)")
     ap.add_argument("--train-env", choices=["real", "surrogate", "worldmodel"], default="real",

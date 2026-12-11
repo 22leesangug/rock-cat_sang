@@ -11,6 +11,8 @@ Families
            value, so the number of grains is part of the design
   finocyl  stack of finocyl (slotted) grains; per grain core diameter, fin length,
            fin width and length, plus one shared fin count (3..8)                (stage 2)
+  mixed    stack in which every grain has its own family (BATES, Finocyl, Star, Moon Burner,
+           X Core, C Grain, D Grain, Rod and Tube, Conical); see MixedSpace
 
 Two layers of rules:
   1. pre-rules  (this file)  - cheap geometric limits, applied before a simulation
@@ -28,7 +30,8 @@ from dataclasses import dataclass
 import numpy as np
 
 RULES_VERSION = "bates-v1"            # kept for older imports (BATES family)
-RULES_VERSIONS = {"bates": "bates-v1", "bates_var": "bates_var-v1", "finocyl": "finocyl-v1"}
+RULES_VERSIONS = {"bates": "bates-v1", "bates_var": "bates_var-v1", "finocyl": "finocyl-v1",
+                  "mixed": "mixed-v1"}
 FIXTURE_DIAMETER = 0.08305816611633224        # m, openMotor 'simple' fixture
 FIXTURE_LENGTH = 0.13970027940055882          # m, openMotor 'simple' fixture
 
@@ -283,6 +286,104 @@ class VarBatesSpace(BatesSpace):
         return {**super().describe(), "variable_count": True, "min_grains": 1}
 
 
+MIXED_FAMILIES = ("Star Grain", "Finocyl", "X Core", "Conical", "BATES", "Rod and Tube", "Moon Burner",
+                  "C Grain", "D Grain")
+
+
+@dataclass(frozen=True)
+class MixedSpace(SpaceBase):
+    """Stack in which every grain picks its own family.
+
+    Layout of p: [family x n | length x n | a x n | b x n | c x n | count x n]. The family value is cut
+    into len(MIXED_FAMILIES) equal bins (0.5 = BATES, the common start design); a, b, c are that family's
+    own dimensions and `count` its number of fins / points (3..8):
+
+      family         a                        b                         c            count
+      BATES          core diameter            -                         -            -
+      Finocyl        core diameter            fin length                fin width    fins
+      Star Grain     point length             point base width          -            points
+      Moon Burner    core diameter            core offset               -            -
+      X Core         slot length              slot width                -            -
+      C Grain        slot offset              slot width                -            -
+      D Grain        slot offset              -                         -            -
+      Rod and Tube   tube inner diameter      rod diameter              -            -
+      Conical        forward core diameter    aft core diameter         -            -
+
+    Variables a family does not use are ignored. End Burner (allowed only as the forward-most grain) and
+    Custom Grain (free polygon) are left out.
+    """
+    n_grains: int = 4
+    diameter: float = FIXTURE_DIAMETER
+    base_length: float = FIXTURE_LENGTH
+    length_min_frac: float = 0.5
+    length_max_frac: float = 1.5
+    count_min: int = 3
+    count_max: int = 8
+    families: tuple = MIXED_FAMILIES
+    family = "mixed"
+
+    @property
+    def n_params(self) -> int:
+        return 6 * self.n_grains
+
+    def family_names(self, p) -> list[str]:
+        x = np.asarray(p, dtype=float)[: self.n_grains]
+        k = len(self.families)
+        return [self.families[min(int(v * k), k - 1)] for v in x]
+
+    def violations(self, p) -> list[str]:
+        return self._basic_violations(p) or []
+
+    def _grain(self, name: str, length: float, a: float, b: float, c: float, cnt: float) -> dict:
+        D, R = self.diameter, self.diameter / 2.0
+        n = int(self.count_min + np.floor((self.count_max - self.count_min) * cnt + 0.5))
+        pr = {"diameter": D, "length": length, "inhibitedEnds": "Neither"}
+        if name == "BATES":
+            pr["coreDiameter"] = (0.25 + 0.55 * a) * D
+        elif name == "Finocyl":                              # same limits as FinocylSpace
+            core = (0.25 + 0.35 * a) * D
+            fin_len = (0.10 + 0.65 * b) * (D - core) / 2.0
+            spacing = 2.0 * (core / 2.0 + fin_len) * np.tan(np.pi / n)
+            pr.update(coreDiameter=core, finLength=fin_len, numFins=n,
+                      finWidth=(0.10 + 0.60 * c) * min(spacing, 0.30 * D))
+        elif name == "Star Grain":
+            pr.update(numPoints=n, pointLength=(0.40 + 0.45 * a) * R, pointWidth=(0.15 + 0.35 * b) * D)
+        elif name == "Moon Burner":
+            core = (0.25 + 0.30 * a) * D
+            pr.update(coreDiameter=core, coreOffset=b * (R - core / 2.0 - 0.05 * D))
+        elif name == "X Core":
+            pr.update(slotLength=(0.35 + 0.50 * a) * R, slotWidth=(0.08 + 0.22 * b) * D)
+        elif name == "C Grain":
+            pr.update(slotOffset=(-0.30 + 0.60 * a) * R, slotWidth=(0.10 + 0.30 * b) * D)
+        elif name == "D Grain":
+            pr["slotOffset"] = (-0.20 + 0.70 * a) * R
+        elif name == "Rod and Tube":
+            core = (0.45 + 0.35 * a) * D
+            pr.update(coreDiameter=core, rodDiameter=(0.20 + 0.60 * b) * core, supportDiameter=0.0)
+        elif name == "Conical":
+            fwd, aft = (0.25 + 0.55 * a) * D, (0.25 + 0.55 * b) * D
+            if abs(fwd - aft) < 1e-4 * D:                    # openMotor rejects equal diameters
+                aft = fwd + 1e-3 * D
+            pr.update(forwardCoreDiameter=fwd, aftCoreDiameter=aft)
+        else:
+            raise ValueError(f"unknown grain family {name!r}")
+        return {"type": name, "properties": {k: (v if isinstance(v, (str, int)) else float(v)) for k, v in pr.items()}}
+
+    def decode(self, p) -> list[dict]:
+        p = np.asarray(p, dtype=float)
+        n = self.n_grains
+        _, ln, a, b, c, cnt = (p[i * n:(i + 1) * n] for i in range(6))
+        lengths = (self.length_min_frac + (self.length_max_frac - self.length_min_frac) * ln) * self.base_length
+        return [self._grain(name, float(lengths[i]), float(a[i]), float(b[i]), float(c[i]), float(cnt[i]))
+                for i, name in enumerate(self.family_names(p))]
+
+    def describe(self) -> dict:
+        return {"rules_version": self.rules_version, "family": self.family, "n_grains": self.n_grains,
+                "diameter_m": self.diameter, "base_length_m": self.base_length, "families": list(self.families),
+                "length_frac": [self.length_min_frac, self.length_max_frac],
+                "count": [self.count_min, self.count_max]}
+
+
 def make_space(family: str = "bates", n_grains: int | None = None) -> SpaceBase:
     if family == "bates":
         return BatesSpace(n_grains=4 if n_grains is None else int(n_grains))
@@ -290,4 +391,6 @@ def make_space(family: str = "bates", n_grains: int | None = None) -> SpaceBase:
         return VarBatesSpace(n_grains=6 if n_grains is None else int(n_grains))
     if family == "finocyl":
         return FinocylSpace(n_grains=2 if n_grains is None else int(n_grains))
-    raise ValueError(f"unknown grain family: {family!r} (use 'bates', 'bates_var' or 'finocyl')")
+    if family == "mixed":
+        return MixedSpace(n_grains=4 if n_grains is None else int(n_grains))
+    raise ValueError(f"unknown grain family: {family!r} (use 'bates', 'bates_var', 'finocyl' or 'mixed')")

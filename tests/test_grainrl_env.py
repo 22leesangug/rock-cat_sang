@@ -281,3 +281,41 @@ def test_multi_step_limit_shrinks(library):
         env.step(np.full(SPACE.n_params, 1.0))
         moves.append(float(np.max(env.cand_params[-1] - before)))
     assert moves == pytest.approx([0.1, 0.06, 0.02])
+
+
+# ------------------------------------------------------------------ mixed families
+def test_mixed_space_gives_every_grain_its_own_family():
+    from grainrl.grain_rules import MIXED_FAMILIES, MixedSpace, make_space
+    sp = make_space("mixed")
+    assert isinstance(sp, MixedSpace) and sp.n_params == 24 and sp.rules_version == "mixed-v1"
+    assert sp.family_names(sp.center()) == ["BATES"] * 4
+    k = len(MIXED_FAMILIES)
+    rng = np.random.default_rng(0)
+    seen = set()
+    for _ in range(200):
+        p = rng.random(sp.n_params)
+        assert sp.violations(p) == []
+        grains = sp.decode(p)
+        assert [g["type"] for g in grains] == sp.family_names(p)
+        for g in grains:
+            pr = g["properties"]
+            assert 0.5 * sp.base_length <= pr["length"] <= 1.5 * sp.base_length
+            assert all(v >= 0 or name == "slotOffset" for name, v in pr.items() if isinstance(v, float))
+            for name in ("coreDiameter", "forwardCoreDiameter", "aftCoreDiameter"):
+                assert pr.get(name, 0.0) < sp.diameter
+            seen.add(g["type"])
+    assert seen == set(MIXED_FAMILIES)
+    p = sp.center()
+    p[1] = (MIXED_FAMILIES.index("Star Grain") + 0.5) / k
+    assert sp.family_names(p)[1] == "Star Grain" and sp.decode(p)[1]["properties"]["numPoints"] in range(3, 9)
+
+
+def test_mixed_designs_can_be_drawn(tmp_path):
+    from grainrl.draw import draw_design
+    from grainrl.grain_rules import MIXED_FAMILIES, make_space
+    sp = make_space("mixed", len(MIXED_FAMILIES))
+    p = sp.center()
+    p[: sp.n_grains] = (np.arange(len(MIXED_FAMILIES)) + 0.5) / len(MIXED_FAMILIES)
+    out = tmp_path / "mixed.png"
+    draw_design(sp.decode(p), out)
+    assert out.stat().st_size > 0

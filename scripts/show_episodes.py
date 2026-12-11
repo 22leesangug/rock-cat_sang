@@ -107,7 +107,9 @@ def draw_page(eps: list[dict], space, path: Path, title: str):
         grains = space.decode(np.array(e["best_params"]))
         for k, grain in enumerate(grains):
             pr = grain["properties"]
-            label = f"grain {k + 1}: core {pr['coreDiameter'] * 1000:.1f}, L {pr['length'] * 1000:.0f} mm"
+            label = (f"grain {k + 1}: core {pr['coreDiameter'] * 1000:.1f}, L {pr['length'] * 1000:.0f} mm"
+                     if grain["type"] in ("BATES", "Finocyl") else
+                     f"grain {k + 1}: {grain['type']}, L {pr['length'] * 1000:.0f} mm")
             if grain["type"] == "Finocyl":
                 label += f"\n{int(pr['numFins'])} fins {pr['finLength'] * 1000:.1f} x {pr['finWidth'] * 1000:.1f} mm"
             _end_view(fig.add_subplot(gs[r, 2 + k]), grain, label)
@@ -130,7 +132,8 @@ def write_table(eps: list[dict], space, path: Path):
             for k, grain in enumerate(space.decode(np.array(e["best_params"]))):
                 pr = grain["properties"]
                 w.writerow([e["timesteps"], e["target_id"], e["final_max_error"], e["final_mae"], int(e["final_passed"]),
-                            e["steps"], peak, burn, k + 1, grain["type"], round(pr["coreDiameter"] * 1000, 3),
+                            e["steps"], peak, burn, k + 1, grain["type"],
+                            round(pr["coreDiameter"] * 1000, 3) if "coreDiameter" in pr else "",
                             round(pr["length"] * 1000, 3), pr.get("numFins", ""),
                             round(pr["finLength"] * 1000, 3) if "finLength" in pr else "",
                             round(pr["finWidth"] * 1000, 3) if "finWidth" in pr else ""])

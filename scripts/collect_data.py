@@ -53,7 +53,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source-root", default="")
     ap.add_argument("--fixture", default="")
-    ap.add_argument("--family", choices=["bates", "bates_var", "finocyl"], default="bates")
+    ap.add_argument("--family", choices=["bates", "bates_var", "finocyl", "mixed"], default="bates")
     ap.add_argument("--n-grains", type=int, default=None)
     ap.add_argument("--map-dim", type=int, default=None)
     ap.add_argument("--sim", choices=["openmotor", "fake"], default="openmotor")
