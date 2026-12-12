@@ -17,7 +17,7 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from .curves import resample
+from .curves import resample, normalize
 from .evaluation import Candidate, Evaluator, rank_key
 from .grain_rules import BatesSpace
 from .targets import Target, TargetSampler
@@ -98,6 +98,7 @@ class GrainEditEnv(gym.Env):
             raise RuntimeError(f"initial design invalid: {self.cur.reason}")
         self.cands = [self.cur]
         self.cand_params = [self.p.copy()]
+        self.tried_params = [self.p.copy()]       # the design each edit asked for, also when it was rejected
         self.init_max, self.init_mae = self.cur.max_error, self.cur.mae
         self.best_max, self.best_mae = self.cur.max_error, self.cur.mae
         self.trace = [self._best_cand()[1].max_error]
@@ -136,6 +137,7 @@ class GrainEditEnv(gym.Env):
             self.n_invalid += 1
         self.cands.append(cand)
         self.cand_params.append(cand_p if cand.valid else self.p.copy())
+        self.tried_params.append(np.array(cand_p, dtype=float))
         self.trace.append(self._best_cand()[1].max_error)
         terminated = bool(self.cfg.stop_on_success and self.cur.passed)
         truncated = (not terminated) and self.steps >= self.cfg.max_edits
@@ -153,6 +155,21 @@ class GrainEditEnv(gym.Env):
         res = self.ev.cached(self.cand_params[i]) if hasattr(self.ev, "cached") else None
         if res is not None and res.valid:
             out["best_thrust"] = {"t": [round(float(v), 4) for v in res.t], "f": [round(float(v), 2) for v in res.f]}
+        # The whole episode, edit by edit (entry 0 = start design): what was tried, whether it was a valid
+        # design, and its errors. `edit_curves` holds each tried design's normalised thrust curve.
+        out["edits"] = [{"params": [round(float(v), 4) for v in q], "valid": bool(c.valid),
+                         "max_error": round(float(c.max_error), 5) if c.valid else None,
+                         "mae": round(float(c.mae), 5) if c.valid else None}
+                        for q, c in zip(self.tried_params, self.cands)]
+        curves = []
+        for q, c in zip(self.tried_params, self.cands):
+            res = self.ev.cached(q) if (c.valid and hasattr(self.ev, "cached")) else None
+            if res is not None and res.valid:
+                x, y = normalize(res.t, res.f)
+                curves.append([round(float(v), 4) for v in resample(x, y, 101)])
+            else:
+                curves.append(None)
+        out["edit_curves"] = curves
         return out
 
     def _summary_numbers(self, i: int, best: Candidate) -> dict:

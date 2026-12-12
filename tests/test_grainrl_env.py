@@ -319,3 +319,23 @@ def test_mixed_designs_can_be_drawn(tmp_path):
     out = tmp_path / "mixed.png"
     draw_design(sp.decode(p), out)
     assert out.stat().st_size > 0
+
+
+def test_episode_summary_records_every_edit(library):
+    pytest.importorskip("gymnasium")
+    import json
+    from grainrl.env import EnvConfig, GrainEditEnv
+    env = GrainEditEnv(Evaluator(FakeSim(SPACE)), SPACE, TargetSampler(library, n_val=10, n_test=20),
+                       EnvConfig(max_edits=5, multi_step=0.1, stop_on_success=False))
+    env.reset(seed=0)
+    start = env.p.copy()
+    info = {}
+    for k in range(5):
+        *_, info = env.step(np.full(SPACE.n_params, 1.0 if k % 2 == 0 else -0.5))
+    s = info["episode_summary"]
+    assert len(s["edits"]) == 6 and len(s["edit_curves"]) == 6          # start design + 5 edits
+    assert s["edits"][0]["params"] == pytest.approx(list(start)) and s["edits"][0]["valid"]
+    assert s["edits"][1]["params"] == pytest.approx(list(start + 0.1))
+    assert min(e["max_error"] for e in s["edits"] if e["valid"]) == pytest.approx(s["final_max_error"], abs=1e-5)
+    assert all(c is None or len(c) == 101 for c in s["edit_curves"]) and s["edit_curves"][0] is not None
+    json.dumps(s)                                                        # must be writable to the episode log

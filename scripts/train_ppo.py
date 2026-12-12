@@ -47,12 +47,16 @@ def make_train_env(cfg: dict, rank: int):
 
 
 EPISODE_KEYS = ("target_id", "level", "steps", "initial_max_error", "final_max_error", "final_mae", "final_passed",
-                "n_invalid", "best_candidate_index", "best_params", "best_thrust", "target_y")
+                "n_invalid", "best_candidate_index", "best_params", "best_thrust", "target_y", "edits")
 
 
-def episode_record(summary: dict, timesteps: int) -> dict:
-    """What is kept per episode in episodes.jsonl / val_episodes.jsonl (see scripts/show_episodes.py)."""
-    return {"timesteps": int(timesteps), **{k: summary[k] for k in EPISODE_KEYS if k in summary}}
+def episode_record(summary: dict, timesteps: int, curves: bool = False) -> dict:
+    """What is kept per episode in episodes.jsonl / val_episodes.jsonl (see scripts/show_episodes.py).
+
+    `edits` is the episode edit by edit (tried design, valid or not, errors). The thrust curve of every
+    edit (`edit_curves`) is kept only for validation episodes, to keep the training log small."""
+    keys = EPISODE_KEYS + (("edit_curves",) if curves else ())
+    return {"timesteps": int(timesteps), **{k: summary[k] for k in keys if k in summary}}
 
 
 def build_config(a) -> dict:
@@ -151,7 +155,7 @@ def main():
             score = v["max_error"] + v["mae"]
             self.vw.writerow([self.num_timesteps, v["max_error"], v["mae"], v["pass_rate"], score])
             for row in v["rows"]:
-                self.vep_f.write(json.dumps(episode_record(row, self.num_timesteps)) + "\n")
+                self.vep_f.write(json.dumps(episode_record(row, self.num_timesteps, curves=True)) + "\n")
             for f in (self.val_f, self.train_f, self.ep_f, self.vep_f):
                 f.flush()
             print(f"[val @ {self.num_timesteps}] max_error {v['max_error']:.3f} mae {v['mae']:.3f} "
