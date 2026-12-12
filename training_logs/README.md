@@ -1,6 +1,6 @@
 # Training logs
 
-Logs of five PPO training runs (Finocyl x4, mapDim 250, 1,003,520 steps, seed 0),
+Logs of six PPO training runs (mapDim 250, 1,003,520 steps, seed 0; five with Finocyl x4, one with the mixed space),
 copied from `results/` (which stays git-ignored). Model files (`best.zip`, `last.zip`) are not included.
 
 | Folder | What changed |
@@ -10,8 +10,13 @@ copied from `results/` (which stays git-ignored). Model files (`best.zip`, `last
 | `fin4-mix` | L1/L2/L3 = 0.5/0.3/0.2, entropy coefficient 0.03 |
 | `fin4-multi` | Same mix, every variable moves per edit (limit 15%), entropy 0 |
 | `fin4-shrink` | Same as `fin4-multi`, limit shrinks from 15% to 3% over the episode |
+| `mixed4-shrink` | Same settings as `fin4-shrink`, but the mixed design space: each of the 4 grains picks its own family out of 9 (24 variables) |
 
-`targets_finocyl4_md250.npz` is the L1 target library all five runs used.
+`targets_finocyl4_md250.npz` is the L1 target library the five Finocyl runs used;
+`targets_mixed4_md250.npz` is the one `mixed4-shrink` used.
+
+All six runs were logged in the old format: one line per episode holding only that episode's best design.
+The per-edit record (`edits`) exists only in runs made after it was added.
 
 ## Files in each run folder
 

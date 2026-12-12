@@ -1,0 +1,66 @@
+{
+  "run_id": "2dcc1717c459445382143299b831b68e",
+  "config": {
+    "source_root": "vendor/openMotor",
+    "fixture": "vendor/openMotor/test/data/regression/simple/motor.ric",
+    "library": "results/mixed4/targets_mixed4_md250.npz",
+    "sim": "openmotor",
+    "train_env": "real",
+    "model_path": null,
+    "family": "mixed",
+    "n_grains": 4,
+    "map_dim": 250,
+    "blur": 0.02,
+    "seed": 0,
+    "split_seed": 0,
+    "level_weights": [
+      0.5,
+      0.3,
+      0.2
+    ],
+    "ent_coef": 0.0,
+    "env": {
+      "max_edits": 40,
+      "steps": [
+        0.1,
+        0.025
+      ],
+      "stop_on_success": true,
+      "multi_step": 0.15,
+      "multi_step_end": 0.03,
+      "success_bonus": 0.0,
+      "mae_weight": 0.5
+    }
+  },
+  "git_commit": "da0ab83212b6a5450b6df55a33a0acc538196d25",
+  "generator_version": "v2",
+  "rules_version": "mixed-v1",
+  "args": {
+    "source_root": "vendor/openMotor",
+    "fixture": "vendor/openMotor/test/data/regression/simple/motor.ric",
+    "library": "results/mixed4/targets_mixed4_md250.npz",
+    "sim": "openmotor",
+    "family": "mixed",
+    "n_grains": 4,
+    "map_dim": 250,
+    "train_env": "real",
+    "model": null,
+    "n_envs": 28,
+    "total_steps": 1000000,
+    "seed": 0,
+    "split_seed": 0,
+    "max_edits": 40,
+    "steps": "0.1,0.025",
+    "blur": 0.02,
+    "level_weights": "0.5,0.3,0.2",
+    "multi_step": 0.15,
+    "multi_step_end": 0.03,
+    "ent_coef": 0.0,
+    "success_bonus": 0.0,
+    "mae_weight": 0.5,
+    "eval_every": 30000,
+    "n_val": 16,
+    "device": "cpu",
+    "out_dir": "results/mixed4-shrink"
+  }
+}
